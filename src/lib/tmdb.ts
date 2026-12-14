@@ -3,6 +3,14 @@
 // Falha graciosa: se não houver key ou a rede falhar, lança erro tratável pela UI
 // (que cai para preenchimento manual).
 
+import {
+  type ClassificacaoBr,
+  type RawContentRatingCountry,
+  type RawReleaseDateCountry,
+  extrairClassificacaoFilme,
+  extrairClassificacaoSerie,
+} from './classificacao';
+
 const API_KEY = import.meta.env.VITE_TMDB_API_KEY as string | undefined;
 const BASE = 'https://api.themoviedb.org/3';
 const IMG_BASE = 'https://image.tmdb.org/t/p';
@@ -48,6 +56,7 @@ export interface TmdbDetails {
   votes?: number;  // quantidade de avaliações
   originalLanguage?: string; // idioma original em PT-BR (ex: "Inglês")
   releaseDate?: string; // data completa YYYY-MM-DD (lançamento / 1ª exibição)
+  ageRating?: ClassificacaoBr; // classificação indicativa BR (L, 10, 12, 14, 16, 18)
   // movie
   runtime?: number; // minutos
   collection?: TmdbCollectionRef; // saga/trilogia da TMDB de que o filme faz parte ("Faz parte da coleção X")
@@ -519,6 +528,8 @@ interface RawDetails {
   external_ids?: { imdb_id?: string | null };
   seasons?: { season_number: number; episode_count: number }[];
   belongs_to_collection?: { id: number; name?: string; poster_path?: string | null } | null; // só filme
+  release_dates?: { results?: RawReleaseDateCountry[] };
+  content_ratings?: { results?: RawContentRatingCountry[] };
 }
 
 interface RawCollection {
@@ -574,9 +585,13 @@ export async function getCredits(tmdbId: number, type: TmdbMediaType): Promise<T
 }
 
 export async function getDetails(tmdbId: number, type: TmdbMediaType): Promise<TmdbDetails> {
-  const d = await tmdbFetch<RawDetails>(`/${type}/${tmdbId}`, { append_to_response: 'external_ids' });
+  const append = type === 'movie' ? 'external_ids,release_dates' : 'external_ids,content_ratings';
+  const d = await tmdbFetch<RawDetails>(`/${type}/${tmdbId}`, { append_to_response: append });
   const genre = (d.genres || []).map((g) => g.name).join(', ') || undefined;
   const imdbId = d.imdb_id || d.external_ids?.imdb_id || undefined;
+  const ageRating = type === 'movie'
+    ? extrairClassificacaoFilme(d.release_dates?.results)
+    : extrairClassificacaoSerie(d.content_ratings?.results);
 
   const details: TmdbDetails = {
     tmdbId: d.id,
@@ -589,6 +604,7 @@ export async function getDetails(tmdbId: number, type: TmdbMediaType): Promise<T
     votes: d.vote_count || undefined,
     originalLanguage: LANG_PT[d.original_language || ''] || (d.original_language ? d.original_language.toUpperCase() : undefined),
     releaseDate: d.release_date || d.first_air_date || undefined,
+    ageRating,
   };
 
   if (type === 'movie') {
