@@ -8,6 +8,7 @@ import Grade from './Grade';
 import { EsqueletoGrade } from './Esqueleto';
 import { useSaidaAnimada } from '@/hooks/use-saida-animada';
 import { Button } from '@/components/ui/button';
+import { isTv } from '@/lib/device';
 import { Film, Tv, Sparkles, Loader2, ChevronDown, Check } from 'lucide-react';
 
 interface BrowseViewProps {
@@ -97,6 +98,8 @@ export default function BrowseView({ onOpen }: BrowseViewProps) {
 
   const genres = useMemo(() => genresFor(kind), [kind]);
   const didInit = useRef(false);
+  const raizRef = useRef<HTMLDivElement>(null);
+  const focarAposCarga = useRef<number | null>(null);
 
   const load = useCallback(async (p: number, reset: boolean) => {
     setLoading(true);
@@ -122,6 +125,7 @@ export default function BrowseView({ onOpen }: BrowseViewProps) {
       didInit.current = true;
       if (browseCache) return; // restaurado do cache → não refaz fetch
     }
+    focarAposCarga.current = null;
     setPage(1);
     setDone(false);
     load(1, true);
@@ -132,7 +136,28 @@ export default function BrowseView({ onOpen }: BrowseViewProps) {
     browseCache = { kind, genreIds, years, minRating, highlight, items, page, done };
   }, [kind, genreIds, years, minRating, highlight, items, page, done]);
 
+  // TV: após "Carregar mais", leva o foco direto pro 1º cartaz novo (sem voltar pro topo).
+  useEffect(() => {
+    if (loading || focarAposCarga.current === null) return;
+    const indice = focarAposCarga.current;
+    focarAposCarga.current = null;
+    if (!isTv()) return;
+    const raiz = raizRef.current;
+    if (!raiz) return;
+    const alvoIdx = items.length > indice ? indice : items.length - 1;
+    if (alvoIdx < 0) return;
+    const cartaz = raiz.querySelector<HTMLElement>(`[data-grade-i="${alvoIdx}"] [data-tv-card], [data-grade-i="${alvoIdx}"] button`)
+      ?? Array.from(raiz.querySelectorAll<HTMLElement>('[data-grade-i] [data-tv-card], [data-grade-i] button')).pop()
+      ?? null;
+    if (cartaz) {
+      cartaz.focus({ preventScroll: true });
+      cartaz.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [loading, items.length, done]);
+
   const loadMore = () => {
+    if (loading) return;
+    focarAposCarga.current = items.length;
     const next = page + 1;
     setPage(next);
     load(next, false);
@@ -147,7 +172,7 @@ export default function BrowseView({ onOpen }: BrowseViewProps) {
     set(arr.includes(v) ? arr.filter(x => x !== v) : [...arr, v]);
 
   return (
-    <div className="space-y-4">
+    <div ref={raizRef} className="space-y-4">
       {/* Tipos: 3 lado a lado no topo */}
       <div className="grid grid-cols-3 gap-2">
         {KINDS.map(k => {
@@ -199,18 +224,18 @@ export default function BrowseView({ onOpen }: BrowseViewProps) {
         </Grade>
       )}
 
-      {/* W4 do raio-x (02/11/2026): 1ª carga = esqueleto da grade; mais páginas = o spinner pequeno embaixo. */}
+      {/* W4 do raio-x (02/11/2026): 1ª carga = esqueleto da grade; mais páginas = o botão fica montado
+          mostrando "Carregando…" pra o foco na TV não cair no body e subir pro topo da página. */}
       {loading && items.length === 0 && <EsqueletoGrade />}
-      {loading && items.length > 0 && (
-        <div className="flex justify-center py-6 text-muted-foreground"><Loader2 className="w-5 h-5 animate-spin" /></div>
-      )}
 
       {!loading && items.length === 0 && (
         <p className="text-center text-sm text-muted-foreground py-10">Nada encontrado com esses filtros.</p>
       )}
 
-      {!loading && !done && items.length > 0 && (
-        <Button variant="outline" className="w-full" onClick={loadMore}>Carregar mais</Button>
+      {!done && items.length > 0 && (
+        <Button variant="outline" className="w-full" aria-busy={loading} onClick={loadMore}>
+          {loading ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Carregando…</> : 'Carregar mais'}
+        </Button>
       )}
     </div>
   );

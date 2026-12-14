@@ -223,8 +223,13 @@ html:not(.tv) .toque:active:not(:disabled) {
 html.tv :is(button, a[href], input, select, textarea, [tabindex]) {
   scroll-margin: 88px 24px 48px;
 }
-/* :where (especificidade 0): com :is o a[href] ganhava da regra do cartaz e ele ficava com 2 linhas. */
-html.tv :where(button, a[href], input, select, textarea, [tabindex]):focus {
+/* :where (especificidade 0): zera o contorno padrão do Amazon WebView/Chromium (linha amarelo-alaranjada em
+   containers roláveis/html/tabindex=-1) e aplica o destaque roxo só em itens navegáveis reais; com :is o a[href]
+   ganhava da regra do cartaz e ele ficava com 2 linhas. */
+html.tv :where(*):focus {
+  outline: none;
+}
+html.tv :where(button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])):focus {
   outline: 3px solid hsl(var(--primary));
   outline-offset: 3px;
 }

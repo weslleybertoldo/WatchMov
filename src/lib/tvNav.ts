@@ -179,9 +179,13 @@ export function devolverFoco(): boolean {
   return true;
 }
 
+function focavel(el: HTMLElement): boolean {
+  return el.matches(FOCAVEIS) && el.tabIndex >= 0 && visivel(el);
+}
+
 function semFoco(r: ParentNode = raiz()): boolean {
   const a = document.activeElement as HTMLElement | null;
-  if (!a || a === document.body || !a.isConnected || !visivel(a)) return true;
+  if (!a || a === document.body || a === document.documentElement || !a.isConnected || !focavel(a)) return true;
   return r !== document && !(r as HTMLElement).contains(a);   // foco ficou atrás da camada de cima
 }
 
@@ -375,18 +379,32 @@ export function startTvNav(): () => void {
       if (ini && ini !== document.activeElement) { focar(ini); automatico = ini; }
     }, 150);
   });
+  // Ao voltar do repouso/teclado/player nativo na TV, o foco do WebView pode cair fora dos cartazes (container/html):
+  // devolve na hora, sem esperar a próxima tecla.
+  let retornoRaf = 0;
+  const aoVoltarJanela = () => {
+    if (document.hidden || setinha) return;
+    cancelAnimationFrame(retornoRaf);
+    retornoRaf = requestAnimationFrame(() => { if (!document.hidden && !setinha) devolverFoco(); });
+  };
   // Segurar o OK: na CAPTURA, antes do React e do clique nativo do botão.
-  const aoEsconder = () => { if (document.hidden) zerarSegurar(); };
+  const aoEsconder = () => {
+    if (document.hidden) zerarSegurar();
+    else aoVoltarJanela();
+  };
   window.addEventListener('keydown', okApertado, true);
   window.addEventListener('keyup', okSolto, true);
   window.addEventListener('blur', zerarSegurar);
+  window.addEventListener('focus', aoVoltarJanela);
   document.addEventListener('visibilitychange', aoEsconder);
   window.addEventListener('keydown', onKey);
   obs.observe(document.body, { childList: true, subtree: true });
   return () => {
+    cancelAnimationFrame(retornoRaf);
     window.removeEventListener('keydown', okApertado, true);
     window.removeEventListener('keyup', okSolto, true);
     window.removeEventListener('blur', zerarSegurar);
+    window.removeEventListener('focus', aoVoltarJanela);
     document.removeEventListener('visibilitychange', aoEsconder);
     zerarSegurar();
     window.removeEventListener('keydown', onKey); obs.disconnect(); clearTimeout(t); pararDeOuvir();
