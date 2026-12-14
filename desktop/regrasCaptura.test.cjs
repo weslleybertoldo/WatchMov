@@ -16,6 +16,7 @@ test('bloqueio: aposta, anúncio e rastreador nunca são o vídeo; a janela esco
 test('não é conteúdo: pré-roll, pedaço cifrado do Abyss e trailer do YouTube', () => {
   assert.equal(r.naoEConteudo('https://c.bannerflow.net/v.mp4'), true);
   assert.equal(r.naoEConteudo('https://x.abyss.to/sora/123/abc'), true);
+  assert.equal(r.naoEConteudo('https://storage.googleapis.com/mediastorage/1797271828957/y5vwzfftxn/4454374723.mp4'), true);
   assert.equal(r.naoEConteudo('https://rr1.googlevideo.com/videoplayback?source=youtube&id=1'), true);
   assert.equal(r.naoEConteudo('https://rr1.googlevideo.com/videoplayback?source=blogger&id=1'), false);
 });

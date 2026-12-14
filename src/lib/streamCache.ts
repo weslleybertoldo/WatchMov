@@ -71,7 +71,7 @@ export function qualityFromUrl(url: string): string {
 // Pedaço CIFRADO do player Abyss (`…/sora/<tamanho>/<token>`): nunca toca sozinho. O nativo não captura mais
 // (25/09/2026), e um que ficou salvo antes não pode reabrir — no celular dele o Pecadores reabria direto nele e dava
 // "Nenhum link tocou". Conta como efêmero: não entra na lista salva nem vira o último link.
-export const isAbyssChunkUrl = (u: string | undefined | null) => /\/sora\/\d+\//i.test(u || '');
+export const isAbyssChunkUrl = (u: string | undefined | null) => /\/sora\/\d+\/|storage\.googleapis\.com\/mediastorage\//i.test(u || '');
 export const isEphemeralUrl = (u: string | undefined | null) => /^https?:\/\/127\.0\.0\.1:\d+\/abyss\//i.test(u || '') || isAbyssChunkUrl(u);
 
 // Link com PRAZO na própria URL (`expires=<unix>`): a Fonte 6/WatchPlay vence em ~10 min (medido 24/09/2026).

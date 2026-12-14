@@ -18,6 +18,7 @@ describe('link EFÊMERO (/abyss/ da página oculta, 15/09/2026)', () => {
     expect(isEphemeralUrl(undefined)).toBe(false);
     // 25/09/2026: pedaço cifrado do Abyss também não persiste nem reabre
     expect(isEphemeralUrl('https://wbtqi2taq32.sssrr.org/sora/1165877930/aXlyYjV4d1FwWGNaQ3lr')).toBe(true);
+    expect(isEphemeralUrl('https://storage.googleapis.com/mediastorage/1797271828957/y5vwzfftxn/4454374723.mp4')).toBe(true);
     expect(isEphemeralUrl('https://cdn.x/filmes/sora/trailer.mp4')).toBe(false);
   });
   it('addStreams NUNCA persiste link efêmero (pela flag ou pela URL)', () => {
