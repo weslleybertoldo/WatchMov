@@ -221,13 +221,13 @@ const paginaComServidores = (sources: unknown[], proxies: unknown = PROXIES) => 
 const ASSINATURA_403: Resp = { status: 403, data: '{"error":"Assinatura inválida ou corrompida."}', headers: { 'Content-Type': 'application/json' } };
 
 describe('servidoresDaPagina', () => {
-  it('maior peso primeiro (empate = ordem da página), sem barra no fim, e o principal por último', () => {
+  it('principal primeiro, depois maior peso (empate = ordem da página), sem barra no fim', () => {
     expect(servidoresDaPagina(paginaComServidores([]))).toEqual([
+      'https://megaembed.com/includes/hls.php',
       'https://cdn--xn.exemplo-st.lat/includes/hls.php',
       'https://solitary-field.exemplo.workers.dev/prs/includes/hls.php',
       'https://jolly-snowflake.exemplo.workers.dev/ps/includes/hls.php',
       'https://crimson-shadow.exemplo.workers.dev/ps/includes/hls.php',
-      'https://megaembed.com/includes/hls.php',
     ]);
   });
   it('sem a lista, lista quebrada ou endereço estranho → só o principal', () => {
@@ -254,7 +254,20 @@ describe('noServidor', () => {
 describe('resolverMegaEmbed com servidor que recusa a assinatura (08/11/2026)', () => {
   beforeEach(() => { pedidos.length = 0; native.on = true; });
 
-  it('o sorteado dá 403 → abre no 1º da ordem que responde e o link sai com ESSE servidor', async () => {
+  it('link de espelho tenta primeiro o servidor principal (megaembed.com) pra evitar pedaços 200 vazios', async () => {
+    const ESPELHO_CDN = 'https://cdn--xn.exemplo-st.lat/includes/hls.php' + Q;
+    rotas = p => {
+      if (p.url.startsWith('https://megaembed.com/embed/')) return { status: 200, data: paginaComServidores([{ file: ESPELHO_CDN, type: 'hls', label: 'Opção 1' }]) };
+      return { status: 200, data: MASTER(1280, 720) };
+    };
+    const r = await resolverMegaEmbed({ tmdbId: 31911, type: 'tv', season: 1, episode: 2 });
+    expect(r.tipo).toBe('achou');
+    if (r.tipo !== 'achou') return;
+    expect(r.links[0].url).toBe('https://megaembed.com/includes/hls.php' + Q);
+    expect(pedidos.filter(p => p.url.includes('/includes/hls.php'))).toHaveLength(1);
+  });
+
+  it('o principal e o sorteado dão 403 → abre no 1º espelho da ordem que responde e o link sai com ESSE servidor', async () => {
     rotas = p => {
       if (p.url.startsWith('https://megaembed.com/embed/')) return { status: 200, data: paginaComServidores([{ file: SORTEADO, type: 'hls', label: 'Opção 1' }]) };
       if (p.url.startsWith('https://cdn--xn.exemplo-st.lat/')) return { status: 200, data: MASTER(1280, 720) };
@@ -267,7 +280,8 @@ describe('resolverMegaEmbed com servidor que recusa a assinatura (08/11/2026)', 
     expect(r.links).toHaveLength(1);
     expect(r.links[0].url).toBe('https://cdn--xn.exemplo-st.lat/includes/hls.php' + Q);
     expect(r.links[0]).toMatchObject({ mime: MIME_HLS, quality: '720p', option: 'Opção 1', provider: 'megaembed', referer: MEGA_REFERER });
-    expect(pedidos.map(p => p.url)).toContain(SORTEADO);   // conferiu o sorteado antes
+    expect(pedidos.map(p => p.url)).toContain('https://megaembed.com/includes/hls.php' + Q);
+    expect(pedidos.map(p => p.url)).toContain(SORTEADO);
   });
 
   it('nenhum servidor abre → "não tem", com quantos servidores tentou', async () => {
@@ -278,13 +292,16 @@ describe('resolverMegaEmbed com servidor que recusa a assinatura (08/11/2026)', 
     expect(r).toEqual({ tipo: 'nao-tem', motivo: 'f7-nenhuma-abriu n=1 servidores=5' });
   });
 
-  it('o sorteado abre → não tenta os outros', async () => {
-    rotas = p => (p.url.startsWith('https://megaembed.com/embed/')
-      ? { status: 200, data: paginaComServidores([{ file: SORTEADO, type: 'hls', label: 'Opção 1' }]) }
-      : { status: 200, data: MASTER(1920, 1080) });
+  it('o principal falha e o sorteado abre → cai pro sorteado', async () => {
+    rotas = p => {
+      if (p.url.startsWith('https://megaembed.com/embed/')) return { status: 200, data: paginaComServidores([{ file: SORTEADO, type: 'hls', label: 'Opção 1' }]) };
+      if (p.url === SORTEADO) return { status: 200, data: MASTER(1920, 1080) };
+      return ASSINATURA_403;
+    };
     const r = await resolverMegaEmbed({ tmdbId: 65942, type: 'tv', season: 1, episode: 28 });
     expect(r.tipo).toBe('achou');
-    expect(pedidos.filter(p => p.url.includes('/includes/hls.php'))).toHaveLength(1);
+    if (r.tipo !== 'achou') return;
+    expect(r.links[0].url).toBe(SORTEADO);
   });
 });
 

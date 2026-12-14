@@ -133,3 +133,19 @@ test('arquivo baixado pelo esquema do vídeo (W4): só wm-video://arquivo/…', 
   // O caminho da internet nunca serve arquivo do disco.
   assert.equal(r.alvoDoVideo('wm-video://arquivo/?t=k&k=m:1', 'k'), null);
 });
+
+test('blindagem Fonte 7 (14/12/2026): espelho /includes/hls.php → principal e detecção de HTTP 200 vazio', () => {
+  const q = '?url=v2.abc&file=seg.ts';
+  assert.equal(r.fallbackMegaEmbedPrincipal(`https://cdn--xn.s13-st1001604.lat/includes/hls.php${q}`), `https://megaembed.com/includes/hls.php${q}`);
+  assert.equal(r.fallbackMegaEmbedPrincipal(`https://solitary.workers.dev/prs/includes/hls.php${q}`), `https://megaembed.com/includes/hls.php${q}`);
+  assert.equal(r.fallbackMegaEmbedPrincipal(`https://megaembed.com/includes/hls.php${q}`), null);
+  assert.equal(r.fallbackMegaEmbedPrincipal('https://cdn.x/seg.ts'), null);
+
+  assert.equal(r.ehCorpoVazioInvalido(200, 'GET', null, 0), true);
+  assert.equal(r.ehCorpoVazioInvalido(200, 'GET', '0', 0), true);
+  assert.equal(r.ehCorpoVazioInvalido(206, 'GET', null, 0), true);
+  assert.equal(r.ehCorpoVazioInvalido(200, 'GET', null, 188), false);
+  assert.equal(r.ehCorpoVazioInvalido(200, 'HEAD', '0', 0), false);
+  assert.equal(r.ehCorpoVazioInvalido(204, 'GET', null, 0), false);
+  assert.equal(r.ehCorpoVazioInvalido(502, 'GET', null, 0), false);
+});

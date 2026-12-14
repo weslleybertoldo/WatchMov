@@ -597,141 +597,163 @@ public class ProxyServer extends NanoHTTPD {
             rc.addHeader("Accept-Ranges", "bytes");
             return cors(rc);
         }
+        final boolean isHead = Method.HEAD.equals(session.getMethod());
         try {
             final String ua = userAgent();
-            Request.Builder rb = new Request.Builder().url(u).header("User-Agent", ua);
-            // Header set do Chrome (alguns anti-bot conferem Accept/sec-fetch/sec-ch-ua).
-            rb.header("Accept", "*/*");
-            rb.header("Accept-Language", "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7");
-            rb.header("sec-ch-ua", secChUa(ua));
-            rb.header("sec-ch-ua-mobile", "?1");
-            rb.header("sec-ch-ua-platform", "\"Android\"");
-            rb.header("Sec-Fetch-Dest", "empty");
-            rb.header("Sec-Fetch-Mode", "cors");
-            rb.header("Sec-Fetch-Site", "cross-site");
-            if (r != null && !r.isEmpty()) {
-                rb.header("Referer", r);
-                try { URL ru = new URL(r); rb.header("Origin", ru.getProtocol() + "://" + ru.getHost()); } catch (Exception ignored) {}
-            }
-            // Headers REAIS que o WebView usou (Origin, sec-*, x-*, token…) — vêm do
-            // sniffer via ProxyServer.putHeaders e VENCEM os adivinhados acima. É o que
-            // faz os CDNs do EmbedPlay que gateiam por header aceitarem o replay.
-            java.util.Map<String, String> real = headersFor(u);
-            if (real != null) for (java.util.Map.Entry<String, String> e : real.entrySet()) {
-                if (e.getKey() != null && e.getValue() != null) rb.header(e.getKey(), e.getValue());
-            }
-            // Cookies do WebView (mesma sessão que capturou): vários CDNs (SuperFlix)
-            // devolvem HTML "security error" (anti-bot) sem o cookie de sessão. O proxy
-            // roda no mesmo processo → lê o CookieManager e reenvia. ⚠️ getCookie NÃO
-            // retorna cookies httpOnly (só o browser os envia) — se o gate for httpOnly,
-            // OkHttp nunca consegue (→ só via WebView same-origin fetch, tipo WVC).
-            int cookieLen = 0;
-            try {
-                String cookie = android.webkit.CookieManager.getInstance().getCookie(u);
-                if (cookie != null && !cookie.isEmpty()) { rb.header("Cookie", cookie); cookieLen = cookie.length(); }
-            } catch (Exception ignored) {}
-            lastDiag = "cookieLen=" + cookieLen + " dns=" + AppDns.lastPath + " ";
-            // Playlist (manifesto): busca IDENTITY (sem gzip) e SEM Range — igual ao
-            // fetch do navegador/curl que retorna #EXTM3U limpo. Evita o edge-case
-            // gzip+Range em que o ExoPlayer recebe bytes gzip → "não começa com
-            // #EXTM3U" (fembed/SuperFlix). Segmento (binário): mantém Range p/ seek.
-            String luEarly = u.toLowerCase();
-            boolean urlPlaylist = luEarly.contains(".m3u8") || luEarly.contains("/m3/") || luEarly.contains("/md/") || luEarly.endsWith(".txt")
-                || luEarly.contains("/master") || luEarly.contains("playlist") || luEarly.contains(".m3u");
-            if (urlPlaylist) {
-                rb.header("Accept-Encoding", "identity");
-            } else {
-                String range = session.getHeaders().get("range");
-                if (range != null) rb.header("Range", range);
-            }
-
-            okhttp3.Response up = http.newCall(rb.build()).execute();
-            // Caiu no muro anti-hotlink? (a URL final, após os redirects, é o domínio de
-            // abuso que serve um dummy). Falha limpo com 451 → o player cai pro Servidor
-            // em vez de tocar o MP4 falso / crashar o parser (NPE). Vale p/ manifesto e
-            // segmentos.
-            if (isAbuseHost(up.request().url().host())) {
-                lastDiag = "abuse_redirect host=" + up.request().url().host();
-                rq.kind = "erro"; rq.note = lastDiag;
-                up.close();
-                return cors(newFixedLengthResponse(BLOCKED_451, "text/plain", "blocked_abuse_redirect"));
-            }
-            String ct = up.header("Content-Type", "application/octet-stream");
-            String lu = u.toLowerCase(), lct = ct != null ? ct.toLowerCase() : "";
-            rq.note = "up=" + up.code() + " ct=" + ct;
-            // HLS do SuperFlix vem como text/plain em master.txt / /m3/ (sem .m3u8).
-            // MAS os SEGMENTOS às vezes também vêm text/plain/html (disfarçados) — se eu
-            // bufferizasse por content-type, leria o TS binário como String e corrompia
-            // (tela preta). Então SÓ trato como playlist por PADRÃO DE URL (ou mpegurl
-            // explícito) e confirmo por #EXTM3U; todo o resto = passthrough binário.
-            boolean maybePlaylist = lct.contains("mpegurl")
-                || lu.contains(".m3u8") || lu.contains("/m3/") || lu.endsWith(".txt")
-                || lu.contains("/master") || lu.contains("playlist") || lu.contains(".m3u");
-            if (maybePlaylist && up.body() != null) {
-                // Alguns CDNs (SuperFlix) mandam o m3u8 gzip SEM Content-Encoding → o
-                // OkHttp não descomprime. Detecta o magic 1f8b e descomprime na mão.
-                byte[] raw = gunzipIfNeeded(up.body().bytes());
-                rq.bytes = raw.length;
-                // Confirma playlist por CONTEÚDO (#EXTM3U). ⚠️ Só o TEXTO vira String; o
-                // resto (SEGMENTO binário disfarçado de .txt//m3/) sai CRU — String UTF-8
-                // corrompia os bytes → "not a Transport Stream"/"no extractor" no player.
-                String sniff = new String(raw, 0, Math.min(raw.length, 512), java.nio.charset.StandardCharsets.UTF_8);
-                boolean isM3u = sniff.contains("#EXTM3U");
-                String head = (sniff.length() > 40 ? sniff.substring(0, 40) : sniff).replaceAll("\\s+", " ");
-                lastDiag = lastDiag + "up=" + up.code() + " ct=" + ct + " len=" + raw.length + " m3u=" + isM3u + " host=" + up.request().url().host() + " head=[" + head + "]";
-                if (isM3u) {
-                    String body = new String(raw, java.nio.charset.StandardCharsets.UTF_8);
-                    rq.kind = body.contains("#EXT-X-STREAM-INF") ? "master" : "variante";
-                    return cors(newFixedLengthResponse(Response.Status.OK, "application/vnd.apple.mpegurl", rewrite(body, u, r, cast, qH)));
+            final String rangeHdr = session.getHeaders().get("range");
+            String urlAtual = u;
+            for (int tentativa = 0; tentativa < 2; tentativa++) {
+                Request.Builder rb = new Request.Builder().url(urlAtual).header("User-Agent", ua);
+                // Header set do Chrome (alguns anti-bot conferem Accept/sec-fetch/sec-ch-ua).
+                rb.header("Accept", "*/*");
+                rb.header("Accept-Language", "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7");
+                rb.header("sec-ch-ua", secChUa(ua));
+                rb.header("sec-ch-ua-mobile", "?1");
+                rb.header("sec-ch-ua-platform", "\"Android\"");
+                rb.header("Sec-Fetch-Dest", "empty");
+                rb.header("Sec-Fetch-Mode", "cors");
+                rb.header("Sec-Fetch-Site", "cross-site");
+                if (r != null && !r.isEmpty()) {
+                    rb.header("Referer", r);
+                    try { URL ru = new URL(r); rb.header("Origin", ru.getProtocol() + "://" + ru.getHost()); } catch (Exception ignored) {}
                 }
+                // Headers REAIS que o WebView usou (Origin, sec-*, x-*, token…) — vêm do
+                // sniffer via ProxyServer.putHeaders e VENCEM os adivinhados acima. É o que
+                // faz os CDNs do EmbedPlay que gateiam por header aceitarem o replay.
+                java.util.Map<String, String> real = headersFor(urlAtual);
+                if (real != null) for (java.util.Map.Entry<String, String> e : real.entrySet()) {
+                    if (e.getKey() != null && e.getValue() != null) rb.header(e.getKey(), e.getValue());
+                }
+                // Cookies do WebView (mesma sessão que capturou): vários CDNs (SuperFlix)
+                // devolvem HTML "security error" (anti-bot) sem o cookie de sessão. O proxy
+                // roda no mesmo processo → lê o CookieManager e reenvia. ⚠️ getCookie NÃO
+                // retorna cookies httpOnly (só o browser os envia) — se o gate for httpOnly,
+                // OkHttp nunca consegue (→ só via WebView same-origin fetch, tipo WVC).
+                int cookieLen = 0;
+                try {
+                    String cookie = android.webkit.CookieManager.getInstance().getCookie(urlAtual);
+                    if (cookie != null && !cookie.isEmpty()) { rb.header("Cookie", cookie); cookieLen = cookie.length(); }
+                } catch (Exception ignored) {}
+                lastDiag = "cookieLen=" + cookieLen + " dns=" + AppDns.lastPath + " ";
+                // Playlist (manifesto): busca IDENTITY (sem gzip) e SEM Range — igual ao
+                // fetch do navegador/curl que retorna #EXTM3U limpo. Evita o edge-case
+                // gzip+Range em que o ExoPlayer recebe bytes gzip → "não começa com
+                // #EXTM3U" (fembed/SuperFlix). Segmento (binário): mantém Range p/ seek.
+                String luEarly = urlAtual.toLowerCase();
+                boolean urlPlaylist = luEarly.contains(".m3u8") || luEarly.contains("/m3/") || luEarly.contains("/md/") || luEarly.endsWith(".txt")
+                    || luEarly.contains("/master") || luEarly.contains("playlist") || luEarly.contains(".m3u");
+                if (urlPlaylist) {
+                    rb.header("Accept-Encoding", "identity");
+                } else {
+                    if (rangeHdr != null) rb.header("Range", rangeHdr);
+                }
+
+                okhttp3.Response up = http.newCall(rb.build()).execute();
+                // Caiu no muro anti-hotlink? (a URL final, após os redirects, é o domínio de
+                // abuso que serve um dummy). Falha limpo com 451 → o player cai pro Servidor
+                // em vez de tocar o MP4 falso / crashar o parser (NPE). Vale p/ manifesto e
+                // segmentos.
+                if (isAbuseHost(up.request().url().host())) {
+                    lastDiag = "abuse_redirect host=" + up.request().url().host();
+                    rq.kind = "erro"; rq.note = lastDiag;
+                    up.close();
+                    return cors(newFixedLengthResponse(BLOCKED_451, "text/plain", "blocked_abuse_redirect"));
+                }
+                String ct = up.header("Content-Type", "application/octet-stream");
+                String lu = urlAtual.toLowerCase(), lct = ct != null ? ct.toLowerCase() : "";
+                rq.note = (tentativa > 0 ? "fb_main " : "") + "up=" + up.code() + " ct=" + ct;
+                // HLS do SuperFlix vem como text/plain em master.txt / /m3/ (sem .m3u8).
+                // MAS os SEGMENTOS às vezes também vêm text/plain/html (disfarçados) — se eu
+                // bufferizasse por content-type, leria o TS binário como String e corrompia
+                // (tela preta). Então SÓ trato como playlist por PADRÃO DE URL (ou mpegurl
+                // explícito) e confirmo por #EXTM3U; todo o resto = passthrough binário.
+                boolean maybePlaylist = lct.contains("mpegurl")
+                    || lu.contains(".m3u8") || lu.contains("/m3/") || lu.endsWith(".txt")
+                    || lu.contains("/master") || lu.contains("playlist") || lu.contains(".m3u");
+                if (maybePlaylist && up.body() != null) {
+                    // Alguns CDNs (SuperFlix) mandam o m3u8 gzip SEM Content-Encoding → o
+                    // OkHttp não descomprime. Detecta o magic 1f8b e descomprime na mão.
+                    byte[] raw = gunzipIfNeeded(up.body().bytes());
+                    rq.bytes = raw.length;
+                    if (ehCorpoVazioInvalido(up.code(), isHead, raw.length, raw.length)) {
+                        String fb = tentativa == 0 ? fallbackMegaEmbedPrincipal(urlAtual) : null;
+                        if (fb != null) { urlAtual = fb; continue; }
+                        rq.kind = "erro"; rq.note = rq.note + " empty_200";
+                        return cors(newFixedLengthResponse(statusOf(502), "text/plain", "upstream_empty"));
+                    }
+                    // Confirma playlist por CONTEÚDO (#EXTM3U). ⚠️ Só o TEXTO vira String; o
+                    // resto (SEGMENTO binário disfarçado de .txt//m3/) sai CRU — String UTF-8
+                    // corrompia os bytes → "not a Transport Stream"/"no extractor" no player.
+                    String sniff = new String(raw, 0, Math.min(raw.length, 512), java.nio.charset.StandardCharsets.UTF_8);
+                    boolean isM3u = sniff.contains("#EXTM3U");
+                    String head = (sniff.length() > 40 ? sniff.substring(0, 40) : sniff).replaceAll("\\s+", " ");
+                    lastDiag = lastDiag + "up=" + up.code() + " ct=" + ct + " len=" + raw.length + " m3u=" + isM3u + " host=" + up.request().url().host() + " head=[" + head + "]";
+                    if (isM3u) {
+                        String body = new String(raw, java.nio.charset.StandardCharsets.UTF_8);
+                        rq.kind = body.contains("#EXT-X-STREAM-INF") ? "master" : "variante";
+                        return cors(newFixedLengthResponse(Response.Status.OK, "application/vnd.apple.mpegurl", rewrite(body, urlAtual, r, cast, qH)));
+                    }
+                    if (up.code() >= 400) {
+                        rq.kind = "erro"; rq.note = rq.note + " head=[" + head + "]";
+                        // Erro do CDN → status real pro player (não 200 + HTML); ver upstreamError.
+                        return cors(upstreamError(up.code(), rq));
+                    }
+                    rq.kind = "seg";
+                    // NÃO era playlist (segmento binário) → serve os bytes CRUS (binário-safe).
+                    String realCt = sniffBinaryType(raw, Math.min(raw.length, 256), ct);
+                    Response.Status st2 = up.code() == 206 ? Response.Status.PARTIAL_CONTENT : Response.Status.OK;
+                    Response bin = newFixedLengthResponse(st2, realCt, new java.io.ByteArrayInputStream(raw), raw.length);
+                    String cr = up.header("Content-Range"); if (cr != null) bin.addHeader("Content-Range", cr);
+                    bin.addHeader("Accept-Ranges", "bytes");
+                    return cors(bin);
+                }
+
                 if (up.code() >= 400) {
-                    rq.kind = "erro"; rq.note = rq.note + " head=[" + head + "]";
-                    // Erro do CDN → status real pro player (não 200 + HTML); ver upstreamError.
+                    rq.kind = "erro";
+                    up.close();
                     return cors(upstreamError(up.code(), rq));
                 }
+                long len = up.body() != null ? up.body().contentLength() : -1;
+                rq.bytes = len;
                 rq.kind = "seg";
-                // NÃO era playlist (segmento binário) → serve os bytes CRUS (binário-safe).
-                String realCt = sniffBinaryType(raw, Math.min(raw.length, 256), ct);
-                Response.Status st2 = up.code() == 206 ? Response.Status.PARTIAL_CONTENT : Response.Status.OK;
-                Response bin = newFixedLengthResponse(st2, realCt, new java.io.ByteArrayInputStream(raw), raw.length);
-                String cr = up.header("Content-Range"); if (cr != null) bin.addHeader("Content-Range", cr);
-                bin.addHeader("Accept-Ranges", "bytes");
-                return cors(bin);
+                Response.Status st = up.code() == 206 ? Response.Status.PARTIAL_CONTENT : Response.Status.OK;
+                // Espia o começo do stream (mark/reset) sem consumir: (1) detecta HTTP 200 com 0 bytes
+                // (espelho da Fonte 7 que fazia o player pular segundos, 14/12/2026); (2) descobre o
+                // Content-Type real quando o segmento vem disfarçado de .js/.css/.woff/text/html.
+                java.io.InputStream body = up.body() != null ? up.body().byteStream() : new java.io.ByteArrayInputStream(new byte[0]);
+                String realCt = ct;
+                if (!isHead) {
+                    java.io.BufferedInputStream bis = new java.io.BufferedInputStream(body, 1024);
+                    bis.mark(600);
+                    byte[] peek = new byte[512]; int n = 0, got;
+                    while (n < peek.length && (got = bis.read(peek, n, peek.length - n)) > 0) n += got;
+                    if (ehCorpoVazioInvalido(up.code(), false, len, n)) {
+                        up.close();
+                        String fb = tentativa == 0 ? fallbackMegaEmbedPrincipal(urlAtual) : null;
+                        if (fb != null) { urlAtual = fb; continue; }
+                        rq.kind = "erro"; rq.note = rq.note + " empty_200"; rq.bytes = 0;
+                        return cors(newFixedLengthResponse(statusOf(502), "text/plain", "upstream_empty"));
+                    }
+                    bis.reset();
+                    body = bis;
+                    if (!lct.startsWith("video/") && !lct.startsWith("audio/")) {
+                        realCt = sniffBinaryType(peek, n, ct);
+                        if (!realCt.equals(ct)) rq.note = rq.note + " → " + realCt;
+                    }
+                }
+                // Tamanho conhecido → fixed-length (suporta Range/seek). Desconhecido (-1,
+                // upstream chunked) → chunked, senão o newFixedLengthResponse trunca o
+                // segmento e a TV para após ~2s. Como o WVC (copia o stream até acabar).
+                Response resp = len >= 0
+                    ? newFixedLengthResponse(st, realCt, body, len)
+                    : newChunkedResponse(st, realCt, body);
+                String cr = up.header("Content-Range");
+                if (cr != null) resp.addHeader("Content-Range", cr);
+                resp.addHeader("Accept-Ranges", "bytes");
+                return cors(resp);
             }
-
-            if (up.code() >= 400) {
-                rq.kind = "erro";
-                up.close();
-                return cors(upstreamError(up.code(), rq));
-            }
-            long len = up.body() != null ? up.body().contentLength() : -1;
-            rq.bytes = len;
-            rq.kind = "seg";
-            Response.Status st = up.code() == 206 ? Response.Status.PARTIAL_CONTENT : Response.Status.OK;
-            // Content-Type REAL: espia os primeiros bytes (mark/reset) sem consumir o
-            // stream — segmento .js/.css do EmbedPlay vira video/mp2t pra TV.
-            java.io.InputStream body = up.body() != null ? up.body().byteStream() : new java.io.ByteArrayInputStream(new byte[0]);
-            String realCt = ct;
-            if (!lct.startsWith("video/") && !lct.startsWith("audio/")) {
-                java.io.BufferedInputStream bis = new java.io.BufferedInputStream(body, 1024);
-                bis.mark(600);
-                byte[] peek = new byte[512]; int n = 0, got;
-                while (n < peek.length && (got = bis.read(peek, n, peek.length - n)) > 0) n += got;
-                bis.reset();
-                body = bis;
-                realCt = sniffBinaryType(peek, n, ct);
-                if (!realCt.equals(ct)) rq.note = rq.note + " → " + realCt;
-            }
-            // Tamanho conhecido → fixed-length (suporta Range/seek). Desconhecido (-1,
-            // upstream chunked) → chunked, senão o newFixedLengthResponse trunca o
-            // segmento e a TV para após ~2s. Como o WVC (copia o stream até acabar).
-            Response resp = len >= 0
-                ? newFixedLengthResponse(st, realCt, body, len)
-                : newChunkedResponse(st, realCt, body);
-            String cr = up.header("Content-Range");
-            if (cr != null) resp.addHeader("Content-Range", cr);
-            resp.addHeader("Accept-Ranges", "bytes");
-            return cors(resp);
+            rq.kind = "erro"; rq.bytes = 0;
+            return cors(newFixedLengthResponse(statusOf(502), "text/plain", "upstream_empty"));
         } catch (Exception e) {
             lastDiag = "EXC: " + e;
             rq.kind = "erro"; rq.note = lastDiag;
@@ -742,6 +764,25 @@ public class ProxyServer extends NanoHTTPD {
             rq.bytes = 0;
             return cors(newFixedLengthResponse(statusOf(st), "text/plain", upstreamExceptionBody(st)));
         }
+    }
+
+    /** Espelho da Fonte 7 (`/includes/hls.php?` fora de megaembed.com) → servidor principal (14/12/2026: o espelho
+     *  `cdn--xn.s13-st1001604.lat` devolvia HTTP 200 com 0 bytes em pedaços de áudio/vídeo, fazendo o player pular
+     *  segundos; o mesmo `?url=…` no `megaembed.com` vinha 100% íntegro). Link que já é do principal ou de outra fonte = null. */
+    static String fallbackMegaEmbedPrincipal(String url) {
+        if (url == null) return null;
+        int i = url.indexOf("/includes/hls.php?");
+        if (i < 0) return null;
+        String lower = url.substring(0, i).toLowerCase(java.util.Locale.ROOT);
+        if (lower.equals("https://megaembed.com") || lower.equals("http://megaembed.com")) return null;
+        return "https://megaembed.com" + url.substring(i);
+    }
+
+    /** Resposta 2xx (exceto 204/304 e HEAD) sem nenhum byte de corpo é erro silencioso de proxy/CDN (não EOF válido de
+     *  segmento). Devolver 200 vazio pro ExoPlayer faz ele pular o segmento inteiro sem tentar de novo. */
+    static boolean ehCorpoVazioInvalido(int httpCode, boolean isHead, long contentLength, int peekBytes) {
+        if (isHead || httpCode < 200 || httpCode >= 300 || httpCode == 204 || httpCode == 304) return false;
+        return contentLength == 0 || peekBytes == 0;
     }
 
     // "bytes=X-Y" | "bytes=X-" | "bytes=-N" → {start, end} inclusivos e já limitados

@@ -9,8 +9,8 @@
 import { randomBytes } from 'node:crypto';
 import { app, ipcMain, net, protocol, session, shell, type WebContents, type WebFrameMain } from 'electron';
 import {
-  DOH, ESQUEMA_VIDEO, alvoDoVideo, aplicarCabecalhos, cabecalhosGuardaveis, destinoDaJanela, destinoDaNavegacao, ehArquivoBaixado, ehMidia,
-  hostDe, cspDoApp, origemDe, precisaCors, refererDoPedido, trocarCabecalho,
+  DOH, ESQUEMA_VIDEO, alvoDoVideo, aplicarCabecalhos, cabecalhosGuardaveis, destinoDaJanela, destinoDaNavegacao, ehArquivoBaixado, ehCorpoVazioInvalido, ehMidia,
+  fallbackMegaEmbedPrincipal, hostDe, cspDoApp, origemDe, precisaCors, refererDoPedido, trocarCabecalho,
 } from './regras';
 
 /** Esquema do vídeo do player do app (regras.ts, ESQUEMA_VIDEO). O Electron só aceita isso uma vez, ANTES do `ready`:
@@ -163,17 +163,59 @@ export function ligarRede(origemApp: string): void {
     // 1, 2, 3, 4 e 7); com o Origin tirado do Referer, a CDN da Fonte 7 (playercdnn.workers.dev) respondeu 403
     // (08/11/2026).
     trocarCabecalho(pedido, 'Origin', null);
-    try {
-      const r = await net.fetch(alvo, {
+    const buscar = async (urlAlvo: string) => {
+      const r = await net.fetch(urlAlvo, {
         headers: pedido, bypassCustomProtocolHandlers: true, cache: 'no-store', signal: AbortSignal.timeout(60000),
       });
+      if (r.ok && req.method.toUpperCase() !== 'HEAD' && r.status !== 204 && r.status !== 304) {
+        if (r.headers.get('content-length') === '0' || !r.body) {
+          void r.body?.cancel().catch(() => {});
+          return { vazia: true as const, r };
+        }
+        const reader = r.body.getReader();
+        const primeiro = await reader.read();
+        const tam = primeiro.done || !primeiro.value ? 0 : primeiro.value.byteLength;
+        if (ehCorpoVazioInvalido(r.status, req.method, r.headers.get('content-length'), tam)) {
+          void reader.cancel().catch(() => {});
+          return { vazia: true as const, r };
+        }
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            if (primeiro.value) controller.enqueue(primeiro.value);
+            if (primeiro.done) controller.close();
+          },
+          async pull(controller) {
+            const { done, value } = await reader.read();
+            if (done) controller.close();
+            else if (value) controller.enqueue(value);
+          },
+          cancel(reason) { return reader.cancel(reason); },
+        });
+        return { vazia: false as const, r, body: stream };
+      }
+      return { vazia: false as const, r, body: r.body };
+    };
+    try {
+      let res = await buscar(alvo);
+      if (res.vazia) {
+        const fb = fallbackMegaEmbedPrincipal(alvo);
+        if (fb) {
+          console.warn(`[wm] vídeo: 200 vazio em ${alvo.slice(0, 90)} → tentando servidor principal`);
+          res = await buscar(fb);
+        }
+      }
+      if (res.vazia) {
+        console.warn(`[wm] vídeo: 200 vazio em ${alvo.slice(0, 90)} → 502`);
+        return new Response(null, { status: 502, headers: CORS_DO_VIDEO });
+      }
+      const { r, body } = res;
       const h = new Headers(CORS_DO_VIDEO);
       for (const nome of REPASSAR) {
         const v = r.headers.get(nome);
         if (v) h.set(nome, v);
       }
       if (!r.ok) console.warn(`[wm] vídeo: ${r.status} em ${alvo.slice(0, 90)}`);
-      return new Response(r.body, { status: r.status, statusText: r.statusText, headers: h });
+      return new Response(body, { status: r.status, statusText: r.statusText, headers: h });
     } catch (e) {
       console.warn(`[wm] vídeo: falhou ${alvo.slice(0, 90)}: ${String(e).slice(0, 160)}`);
       return new Response(null, { status: 502, headers: CORS_DO_VIDEO });
