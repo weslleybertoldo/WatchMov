@@ -102,6 +102,8 @@ public class MainActivity extends BridgeActivity {
         webView.setBackgroundColor(ContextCompat.getColor(this, R.color.wm_fundo));
         if (TvMode.isTv(this)) {
             margemSeguraTv(webView);
+            // Evita o contorno nativo do Android/Fire OS em volta do WebView (API 26+).
+            if (android.os.Build.VERSION.SDK_INT >= 26) webView.setDefaultFocusHighlightEnabled(false);
             // O "Avançar" do teclado da Amazon tira o foco do WebView: vinha uma borda amarela em volta do app e as
             // setas paravam até aparecer um diálogo (26/09/2026). O app inteiro vive no WebView → o foco volta pra
             // ele na hora. Tela cheia do vídeo da página (customView) fica de fora: lá o foco é dela.
@@ -138,6 +140,8 @@ public class MainActivity extends BridgeActivity {
                 try {
                     fecharPopup("outro popup");
                     sniffPopup = new WebView(MainActivity.this);
+                    sniffPopup.setFocusable(false);
+                    sniffPopup.setFocusableInTouchMode(false);
                     StreamSnifferPlugin.desativarHeaderApp(sniffPopup);
                     android.webkit.WebSettings ps = sniffPopup.getSettings();
                     ps.setJavaScriptEnabled(true);
@@ -312,6 +316,21 @@ public class MainActivity extends BridgeActivity {
         // castStatus (4 s). Idempotente; sem sessão gravada não faz nada.
         try { ProxyServer.ensure(getApplicationContext()); } catch (Exception ignored) {}
         try { MediaNotificationService.restoreIfAlive(this, null); } catch (Exception ignored) {}
+        garantirFocoWebViewNaTv();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) garantirFocoWebViewNaTv();
+    }
+
+    private void garantirFocoWebViewNaTv() {
+        if (!TvMode.isTv(this) || customView != null || this.bridge == null) return;
+        WebView wv = this.bridge.getWebView();
+        if (wv != null && !wv.hasFocus()) {
+            wv.post(() -> { if (customView == null && !wv.hasFocus()) wv.requestFocus(); });
+        }
     }
 
     @Override

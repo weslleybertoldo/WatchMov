@@ -4,6 +4,7 @@ import MediaCard from './MediaCard';
 import Grade from './Grade';
 import { EsqueletoGrade } from './Esqueleto';
 import { Button } from '@/components/ui/button';
+import { isTv } from '@/lib/device';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 
 interface CategoryViewProps {
@@ -27,6 +28,8 @@ export default function CategoryView({ title, loadPage, onOpen, onBack, cacheKey
   const [loading, setLoading] = useState(false);
   const [done, setDone] = useState(cached?.done ?? false);
   const didInit = useRef(false);
+  const raizRef = useRef<HTMLDivElement>(null);
+  const focarAposCarga = useRef<number | null>(null);
 
   const persist = useCallback((next: Partial<CatState>) => {
     if (!cacheKey) return;
@@ -64,14 +67,35 @@ export default function CategoryView({ title, loadPage, onOpen, onBack, cacheKey
     load(1);
   }, [load, cached]);
 
+  // TV: após "Carregar mais", leva o foco direto pro 1º cartaz novo (sem voltar pro topo).
+  useEffect(() => {
+    if (loading || focarAposCarga.current === null) return;
+    const indice = focarAposCarga.current;
+    focarAposCarga.current = null;
+    if (!isTv()) return;
+    const raiz = raizRef.current;
+    if (!raiz) return;
+    const alvoIdx = items.length > indice ? indice : items.length - 1;
+    if (alvoIdx < 0) return;
+    const cartaz = raiz.querySelector<HTMLElement>(`[data-grade-i="${alvoIdx}"] [data-tv-card], [data-grade-i="${alvoIdx}"] button`)
+      ?? Array.from(raiz.querySelectorAll<HTMLElement>('[data-grade-i] [data-tv-card], [data-grade-i] button')).pop()
+      ?? null;
+    if (cartaz) {
+      cartaz.focus({ preventScroll: true });
+      cartaz.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [loading, items.length, done]);
+
   const loadMore = () => {
+    if (loading) return;
+    focarAposCarga.current = items.length;
     const next = page + 1;
     setPage(next);
     load(next);
   };
 
   return (
-    <div className="space-y-4">
+    <div ref={raizRef} className="space-y-4">
       <div className="flex items-center gap-2">
         <Button variant="ghost" size="icon" onClick={onBack} className="h-9 w-9"><ArrowLeft className="w-5 h-5" /></Button>
         <h1 className="text-xl font-bold">{title}</h1>
@@ -80,14 +104,13 @@ export default function CategoryView({ title, loadPage, onOpen, onBack, cacheKey
       <Grade itens={items} chave={m => `${m.type}-${m.tmdbId}`}>
         {m => <MediaCard media={m} onOpen={onOpen} />}
       </Grade>
-      {/* W4 do raio-x (02/11/2026): a 1ª página carregando = esqueleto do tamanho da grade; "carregar mais" = o spinner
-          pequeno embaixo da grade que já está na tela. */}
+      {/* W4 do raio-x (02/11/2026): a 1ª página carregando = esqueleto do tamanho da grade; "carregar mais" = o botão
+          fica montado mostrando "Carregando…" pra o foco na TV não cair no body e subir pro topo da página. */}
       {loading && items.length === 0 && <EsqueletoGrade />}
-      {loading && items.length > 0 && (
-        <div className="flex justify-center py-4 text-muted-foreground"><Loader2 className="w-5 h-5 animate-spin" /></div>
-      )}
-      {!loading && !done && items.length > 0 && (
-        <Button variant="outline" className="w-full" onClick={loadMore}>Carregar mais</Button>
+      {!done && items.length > 0 && (
+        <Button variant="outline" className="w-full" aria-busy={loading} onClick={loadMore}>
+          {loading ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Carregando…</> : 'Carregar mais'}
+        </Button>
       )}
     </div>
   );

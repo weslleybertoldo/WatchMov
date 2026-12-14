@@ -228,6 +228,8 @@ public class ResolverPlugin extends Plugin {
                     }
                 });
                 w.setAlpha(0f);
+                w.setFocusable(false);
+                w.setFocusableInTouchMode(false);
                 w.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                 FrameLayout root = act.findViewById(android.R.id.content);
                 // Tamanho REAL (players medem o viewport antes de iniciar), ATRÁS do WebView do app.
