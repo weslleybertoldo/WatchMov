@@ -4,7 +4,11 @@ import android.app.UiModeManager;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.provider.Settings;
 import android.util.Log;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -53,12 +57,41 @@ public class TvMode extends Plugin {
         });
     }
 
+    /** Hash determinístico (32 hex) do ANDROID_ID pra deduplicar a mesma TV entre reinstalações/logins
+     *  sem gravar o identificador bruto no banco (13/12/2026). */
+    static String idDoAparelho(String raw) {
+        if (raw == null) return "";
+        String limpo = raw.trim();
+        if (limpo.isEmpty()) return "";
+        try {
+            byte[] dig = MessageDigest.getInstance("SHA-256")
+                .digest(("wm-tv:" + limpo).getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(32);
+            for (int i = 0; i < 16 && i < dig.length; i++) {
+                sb.append(String.format(java.util.Locale.US, "%02x", dig[i] & 0xff));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    static String deviceId(Context ctx) {
+        try {
+            return idDoAparelho(Settings.Secure.getString(ctx.getContentResolver(), Settings.Secure.ANDROID_ID));
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     @PluginMethod
     public void get(PluginCall call) {
         JSObject r = new JSObject();
         r.put("tv", isTv(getContext()));
         r.put("brand", android.os.Build.MANUFACTURER);   // "Amazon" no Fire TV
         r.put("model", android.os.Build.MODEL);          // "AFTSSS", "t950s_be311"…
+        String id = deviceId(getContext());
+        if (!id.isEmpty()) r.put("deviceId", id);
         call.resolve(r);
     }
 

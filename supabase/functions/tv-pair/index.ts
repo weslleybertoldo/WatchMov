@@ -103,11 +103,14 @@ async function registrar(req: Request, body: Record<string, unknown>): Promise<R
   // TV removida no celular: a sessão sumiu mas o JWT ainda não venceu → a TV sai e volta pro QR.
   if (ue && jwt && session_id && await sessaoApagada(jwt)) return erro(401, 'session_gone', 'Esta TV foi removida da conta');
   if (ue || !u?.user || !session_id) return erro(401, 'unauthorized', 'Sem login');
-  const { error } = await admin.from('wm_tv_devices').upsert({
-    session_id, user_id: u.user.id,
-    name: texto(body.name, 40) ?? 'TV', model: texto(body.model, 60),
-    last_seen_at: new Date().toISOString(),
-  }, { onConflict: 'session_id' });
+  const device_id = texto(body.device_id, 128);
+  const { error } = await admin.rpc('wm_tv_device_register', {
+    uid: u.user.id,
+    sid: session_id,
+    dev_name: texto(body.name, 40) ?? 'TV',
+    dev_model: texto(body.model, 60),
+    dev_id: device_id,
+  });
   if (error) throw error;
   return json(200, { ok: true });
 }

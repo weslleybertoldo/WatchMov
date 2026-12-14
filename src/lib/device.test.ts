@@ -70,10 +70,24 @@ describe("device (TV ou celular)", () => {
   });
 
   it("TV Android de outra marca não é Fire TV", async () => {
-    get.mockResolvedValue({ tv: true, brand: "Amlogic", model: "t950s" });
+    get.mockResolvedValue({ tv: true, brand: "Amlogic", model: "t950s", deviceId: "0123456789abcdef0123456789abcdef" });
     const d = await load();
     await d.initDevice();
     expect(d.isFireTv()).toBe(false);
-    expect(d.tvDeviceInfo().name).toBe("TV Android");
+    expect(d.tvDeviceInfo()).toEqual({
+      name: "TV Android",
+      model: "t950s",
+      device_id: "0123456789abcdef0123456789abcdef",
+    });
+  });
+
+  it("APK antigo sem deviceId nativo gera e persiste fallback no localStorage", async () => {
+    localStorage.clear();
+    get.mockResolvedValue({ tv: true, brand: "Amazon", model: "AFTSSS" });
+    const d = await load();
+    await d.initDevice();
+    const first = d.tvDeviceInfo().device_id;
+    expect(first).toBeTruthy();
+    expect(d.tvDeviceInfo().device_id).toBe(first);
   });
 });

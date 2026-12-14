@@ -78,12 +78,12 @@ describe("TVs conectadas", () => {
   beforeEach(() => { fetchMock.mockReset(); vi.stubGlobal("fetch", fetchMock); });
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  it("a TV se registra com o JWT dela, nome e modelo", async () => {
+  it("a TV se registra com o JWT dela, nome, modelo e device_id", async () => {
     fetchMock.mockReturnValueOnce(resp(200, { ok: true }));
-    await registerTvDevice("jwt-da-tv", { name: "Fire TV", model: "AFTSSS" });
+    await registerTvDevice("jwt-da-tv", { name: "Fire TV", model: "AFTSSS", device_id: "dev-123" });
     const [, init] = fetchMock.mock.calls[0];
     expect(init.headers.Authorization).toBe("Bearer jwt-da-tv");
-    expect(JSON.parse(init.body)).toEqual({ action: "register", name: "Fire TV", model: "AFTSSS" });
+    expect(JSON.parse(init.body)).toEqual({ action: "register", name: "Fire TV", model: "AFTSSS", device_id: "dev-123" });
   });
 
   it("register recusado vira erro (o app tenta na próxima abertura)", async () => {

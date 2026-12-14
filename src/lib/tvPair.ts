@@ -85,8 +85,9 @@ export class TvPairError extends Error {
   constructor(message: string, readonly code: string | null) { super(message); }
 }
 
-// A TV logada se anota (abrir o app de novo só atualiza "usada por último").
-export async function registerTvDevice(accessToken: string, info: { name: string; model: string }): Promise<void> {
+// A TV logada se anota (abrir o app de novo só atualiza "usada por último"; com `device_id`,
+// sessões antigas do mesmo aparelho nesta conta são substituídas sem duplicar).
+export async function registerTvDevice(accessToken: string, info: { name: string; model: string; device_id?: string }): Promise<void> {
   const { status, data } = await call({ action: 'register', ...info }, accessToken);
   if (status !== 200) throw new TvPairError(data?.error?.message || `tv-pair register ${status}`, data?.error?.code ?? null);
 }
