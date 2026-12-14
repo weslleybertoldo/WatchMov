@@ -74,11 +74,11 @@ export function episodioDaPagina(html: string): { s: number; e: number } | null 
 }
 
 // Servidores de vídeo da página (`MEGAEMBED_PROXIES = [{url, weight}]`, visto 08/11/2026): o link de cada opção vem com UM
-// deles sorteado (`<servidor>/includes/hls.php?url=v2.…&file=master.m3u8&referer=…`) e, em 08/11/2026, 6 dos 8 (os
-// `*.workers.dev/ps`) respondiam 403 "Assinatura inválida ou corrompida." pra qualquer pedido, enquanto o mesmo `?url=…`
-// abria nos outros — a Fonte 7 "não achava" na TV e pelo servidor tocava (pedido dele 08/11/2026). O player da página
-// sorteia outro servidor quando um falha; o app faz o mesmo: maior peso primeiro (empate = ordem da página) e o servidor
-// principal do MegaEmbed por último. Sem a lista (ou fora do formato) = só o principal.
+// deles sorteado (`<servidor>/includes/hls.php?url=v2.…&file=master.m3u8&referer=…`). Em 08/11/2026, 6 dos 8 (os
+// `*.workers.dev/ps`) respondiam 403; em 14/12/2026, o espelho `cdn--xn.s13-st1001604.lat` (que tinha o maior peso)
+// passou a devolver HTTP 200 com 0 bytes em pedaços individuais de áudio/vídeo, fazendo o player pular segundos, enquanto
+// o servidor principal (`megaembed.com/includes/hls.php`) entregava 100% íntegro. Por isso o principal entra PRIMEIRO e os
+// espelhos da página ficam em seguida (maior peso primeiro, empate = ordem da página) como reserva.
 export const MEGA_HLS = '/includes/hls.php';
 
 export function servidoresDaPagina(html: string): string[] {
@@ -95,7 +95,7 @@ export function servidoresDaPagina(html: string): string[] {
     } catch { /* lista fora do formato: fica só o principal */ }
   }
   lista.sort((a, b) => b.peso - a.peso || a.i - b.i);
-  return [...new Set([...lista.map(s => s.base + MEGA_HLS), MEGA_BASE + MEGA_HLS])];
+  return [...new Set([MEGA_BASE + MEGA_HLS, ...lista.map(s => s.base + MEGA_HLS)])];
 }
 
 // O mesmo link em outro servidor. Só vale pra link de servidor (`…/includes/hls.php?…`); o resto = null.
@@ -188,21 +188,28 @@ export async function conferirOpcao(o: OpcaoMega): Promise<{ abre: boolean; dim:
   }
 }
 
-// Confere a opção no servidor que veio na página; não abriu e é link de servidor (`…/includes/hls.php?…`) → o mesmo link
-// nos outros servidores da página, todos juntos, e vale o 1º da ordem (maior peso) que abrir. `tentou` = quantos OUTROS
-// servidores foram tentados (0 = o sorteado abriu ou o link não é de servidor).
+// Confere a opção no servidor preferencial: quando é link de espelho (`/includes/hls.php?` fora de megaembed.com),
+// tenta PRIMEIRO o servidor principal (`megaembed.com/includes/hls.php`) pra evitar espelhos que servem pedaços HTTP 200
+// vazios (14/12/2026). Se não abrir, tenta o sorteado e os outros servidores da página em paralelo, valendo o 1º da ordem
+// que abrir. `tentou` = quantos OUTROS servidores foram tentados além do 1º.
 export async function conferirComServidores(o: OpcaoMega, servidores: string[]):
   Promise<{ abre: boolean; dim: Dimensoes | null; hls: boolean; file: string; tentou: number }> {
-  const c = await conferirOpcao(o);
-  if (c.abre) return { ...c, file: o.file, tentou: 0 };
-  const outros = servidores.map(s => noServidor(o.file, s)).filter((u): u is string => !!u && u !== o.file);
-  if (!outros.length) return { ...c, file: o.file, tentou: 0 };
-  const tent = await Promise.all(outros.map(async file => ({ file, ...(await conferirOpcao({ ...o, file })) })));
+  const principal = noServidor(o.file, MEGA_BASE + MEGA_HLS);
+  const primeiro = principal ?? o.file;
+  const c = await conferirOpcao(primeiro === o.file ? o : { ...o, file: primeiro });
+  if (c.abre) {
+    if (primeiro !== o.file) console.info('[f7] servidor', new URL(o.file).host, '→', new URL(primeiro).host);
+    return { ...c, file: primeiro, tentou: 0 };
+  }
+  const candidatos = [...new Set([o.file, ...servidores.map(s => noServidor(o.file, s)).filter((u): u is string => !!u)])]
+    .filter(u => u !== primeiro);
+  if (!candidatos.length) return { ...c, file: o.file, tentou: 0 };
+  const tent = await Promise.all(candidatos.map(async file => ({ file, ...(await conferirOpcao({ ...o, file })) })));
   const boa = tent.find(t => t.abre);
-  console.info('[f7] servidor', new URL(o.file).host, '→', boa ? new URL(boa.file).host : `nenhum dos ${outros.length}`);
+  console.info('[f7] servidor', new URL(o.file).host, '→', boa ? new URL(boa.file).host : `nenhum dos ${candidatos.length}`);
   return boa
-    ? { abre: true, dim: boa.dim, hls: boa.hls, file: boa.file, tentou: outros.length }
-    : { ...c, file: o.file, tentou: outros.length };
+    ? { abre: true, dim: boa.dim, hls: boa.hls, file: boa.file, tentou: candidatos.length }
+    : { ...c, file: o.file, tentou: candidatos.length };
 }
 
 // Fonte 7 por HTTP. `sinal.cancelado` (fechou o título / trocou a fonte) para a cadeia no próximo passo.

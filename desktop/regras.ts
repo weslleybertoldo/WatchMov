@@ -151,3 +151,19 @@ export function alvoDoVideo(pedido: string, chave: string): string | null {
     return alvo.toString();
   } catch { return null; }
 }
+
+/** Espelho da Fonte 7 (`/includes/hls.php?` fora de megaembed.com) → servidor principal (14/12/2026: o espelho
+ *  `cdn--xn` devolvia HTTP 200 com 0 bytes em pedaços de áudio/vídeo, fazendo o player pular segundos). */
+export function fallbackMegaEmbedPrincipal(url: string): string | null {
+  const i = url.indexOf('/includes/hls.php?');
+  if (i < 0) return null;
+  const prefixo = url.slice(0, i).toLowerCase();
+  if (prefixo === 'https://megaembed.com' || prefixo === 'http://megaembed.com') return null;
+  return `https://megaembed.com${url.slice(i)}`;
+}
+
+/** Resposta 2xx em GET (exceto 204/304) sem nenhum byte de corpo = erro silencioso de proxy/CDN. */
+export function ehCorpoVazioInvalido(status: number, method: string, contentLength: string | null, firstChunkLen: number): boolean {
+  if (method.toUpperCase() === 'HEAD' || status < 200 || status >= 300 || status === 204 || status === 304) return false;
+  return contentLength === '0' || firstChunkLen === 0;
+}
