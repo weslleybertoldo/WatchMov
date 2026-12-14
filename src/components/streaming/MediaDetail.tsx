@@ -3,6 +3,7 @@ import { MediaSummary, getDetails, getSeasonEpisodes, getRecommendations, chaveT
 import { WatchItem, Season, ProgressoRemoto } from '@/types/watch';
 import { generateId } from '@/store/useWatchStore';
 import { formatRating, upcomingLabel } from '@/lib/formatters';
+import { ESTILO_CLASSIFICACAO } from '@/lib/classificacao';
 import { pageCount, pageEpisodes, pageLabel, pageOfEpisode, defaultPage, loadEpisodePage, saveEpisodePage, seasonDone, loadSeason, saveSeason } from '@/lib/episodePages';
 import { Button } from '@/components/ui/button';
 import VideoPlayer from '@/components/VideoPlayer';
@@ -499,6 +500,15 @@ export default function MediaDetail({ media, store, onBack, onOpen, onOpenCollec
             <span className="px-2 py-0.5 rounded bg-primary/20 text-primary text-xs font-medium">Espelhado</span>
           )}
           {rating && <span className="flex items-center gap-1 text-foreground font-medium"><Star className="w-4 h-4 fill-amber-400 text-amber-400" /> {rating}</span>}
+          {details?.ageRating && (() => {
+            const cls = ESTILO_CLASSIFICACAO[details.ageRating];
+            return (
+              <span data-classificacao={details.ageRating} title={cls.title} aria-label={cls.title}
+                className={`inline-flex items-center justify-center min-w-[22px] h-5 px-1 rounded text-[11px] font-bold leading-none ${cls.className}`}>
+                {details.ageRating}
+              </span>
+            );
+          })()}
           <span className="px-2 py-0.5 rounded bg-muted text-xs">{isSeries ? 'Série' : 'Filme'}</span>
           {details?.originalLanguage && (
             <span className="px-2 py-0.5 rounded bg-muted text-xs">Áudio original: {details.originalLanguage}</span>
