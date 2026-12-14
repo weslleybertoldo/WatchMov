@@ -88,6 +88,9 @@ public class StreamSnifferPlugin extends Plugin {
         // pelo /abyss/ do ProxyServer. 25/09/2026, no celular dele: o probe pegou um /sora/ como vídeo, o auto-abrir
         // abriu ele antes do `ready` e o player deu "Nenhum link tocou" (EOFException).
         if (u.contains("/sora/")) return true;
+        // MP4 virtual do AbyssPlayer v5 (`storage.googleapis.com/mediastorage/.../*.mp4`): só existe no Service
+        // Worker do frame abyssplayer.com (fora dele dá HTTP 403). Toca via /abyss/ do ProxyServer.
+        if (u.contains("storage.googleapis.com/mediastorage/")) return true;
         // Blogger entrega o episódio via googlevideo (source=blogger — MANTÉM); trailer/anúncio
         // do YouTube vem do mesmo CDN com source=youtube → lixo.
         return u.contains("googlevideo.com") && u.contains("source=youtube");

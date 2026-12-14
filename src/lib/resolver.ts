@@ -149,8 +149,12 @@ export function buildOptionCycleScript(steps: string[] = CLICK_STEPS): string {
     // UPNS: pergunta direto à API se o vídeo existe (o play dela não sai com clique automático no celular — 25/09/2026,
     // prova no aparelho: tocou o botão e nada). 404 = apagado → a opção morre na hora em vez de gastar 30 s. Roda no
     // tick (não no document-start): no aparelho o #id do vídeo ainda não estava na URL quando o script começou.
-    + "var upns=function(){if(done['__upns__']||!/upns/.test(location.hostname)||location.hash.length<2)return;done['__upns__']=1;var rh='';try{rh=new URL(document.referrer).hostname.replace(/^www\\./,'')}catch(_){}"
-    + "fetch('/api/v1/video?id='+encodeURIComponent(location.hash.slice(1))+'&w='+innerWidth+'&h='+innerHeight+'&r='+encodeURIComponent(rh)).then(function(r){try{say('WMOPT|probe|k='+K+'|status='+r.status)}catch(_){}if(r.status===404){try{say('WMOPT|dead|k='+K+'|reason=upns-404')}catch(_){}}}).catch(function(e){try{say('WMOPT|probe|k='+K+'|erro='+String(e).slice(0,60))}catch(_){}});};"
+    // 14/12/2026: UPNS migrou de /api/v1/video para /api/public/resolve?file1=<id>&host=<host> (a rota antiga passou a
+    // dar 404 HTML "Cannot GET" pra tudo). Consulta a rota nova primeiro; só cai na antiga se a nova não existir (404 não-JSON).
+    + "var upns=function(){if(done['__upns__']||!/upns/.test(location.hostname)||location.hash.length<2)return;done['__upns__']=1;var id=location.hash.slice(1).trim(),h=location.hostname,rh='';try{rh=new URL(document.referrer).hostname.replace(/^www\\./,'')}catch(_){}"
+    + "var fin=function(st){try{say('WMOPT|probe|k='+K+'|status='+st)}catch(_){}if(st===404){try{say('WMOPT|dead|k='+K+'|reason=upns-404')}catch(_){}}};"
+    + "var v1=function(){fetch('/api/v1/video?id='+encodeURIComponent(id)+'&w='+innerWidth+'&h='+innerHeight+'&r='+encodeURIComponent(rh)).then(function(r){fin(r.status)}).catch(function(e){try{say('WMOPT|probe|k='+K+'|erro='+String(e).slice(0,60))}catch(_){}});};"
+    + "fetch('/api/public/resolve?file1='+encodeURIComponent(id)+'&host='+encodeURIComponent(h),{headers:{'X-Forwarded-Host':h}}).then(function(r){var ct=(r.headers&&r.headers.get&&r.headers.get('content-type'))||'';if(r.status===404&&ct.indexOf('json')<0)return v1();fin(r.status);}).catch(function(){v1()});};"
     // FsPlay do FS/HD (20/10/2026): o servidor manda pra <n>.xyz/bounce/<hash>, que responde 404 vazio (até no WebView) →
     // a opção morre na hora (o nativo pula pra próxima, ex. Abyss) em vez de gastar os 30 s dela. Só no frame que veio
     // do fshd.link; o status vem do PerformanceNavigationTiming (sem ele, página vazia = 404).
@@ -259,8 +263,10 @@ var SID=${JSON.stringify(sid)},BASE='http://127.0.0.1:${port}/',lastKA=0,PUMPS=$
 var log=function(m){try{console.log('WMABYS '+m)}catch(_){}};
 fetch(BASE+'abyss/progress?sid='+SID+'&stage=frame').then(function(r){log('frame '+location.hostname+' progress '+r.status)}).catch(function(e){log('progress-err '+e)});
 var srcs=null,tries=0;
-function readSources(){try{if(typeof jwplayer!=='function')return null;var p=jwplayer();var it=p.getPlaylistItem&&p.getPlaylistItem();var list=(it&&it.sources)||[];var out=[];
-for(var i=0;i<list.length;i++){var s=list[i],f=String(s.file||'');if(!/^https?:/.test(f))continue;var m=/(\\d{3,4})p/.exec(String(s.label||''))||/\\/(\\d{3,4})p\\//.exec(f);if(m)out.push({q:+m[1],u:f});}
+function getPlayer(){try{if(typeof abyssplayer==='function'){var a=abyssplayer();if(a)return a}}catch(_){}try{if(typeof jwplayer==='function'){var j=jwplayer();if(j)return j}}catch(_){}return null}
+function readSources(){try{var p=getPlayer();if(!p)return null;var it=p.getPlaylistItem&&p.getPlaylistItem();if(!it)return null;
+var list=(it.fast&&Array.isArray(it.fast.mp4)&&it.fast.mp4.length)?it.fast.mp4:(Array.isArray(it.sources)?it.sources:[]);var out=[];
+for(var i=0;i<list.length;i++){var s=list[i]||{},f=String(s.file||s.src||'');if(!/^https?:/.test(f))continue;var q=+s.height||0;if(!q){var m=/(\\d{3,4})p/.exec(String(s.label||''))||/\\/(\\d{3,4})p\\//.exec(f);if(m)q=+m[1]}if(q)out.push({q:q,u:f});}
 return out.length?out:null}catch(e){return null}}
 /* Mede o MP4 virtual: Range de 1 KiB (NUNCA 'bytes=0-0' — o SW do Abyss trata fim 0 como aberto e devolve o
    arquivo inteiro, 1,4 GB; provado no emulador 15/09), lê SÓ o 1º pedaço do corpo e cancela o stream. */
@@ -329,7 +335,7 @@ var lst=function(l){return encodeURIComponent(JSON.stringify(l.map(function(x){r
 var send=function(){if(sent)return;sent=true;if(lt)clearTimeout(lt);if(!okq.length){log('sem meta'+(av1s?' (só AV1 na TV)':''));
 /* Só AV1 na TV: a opção morre na hora (o nativo pula pra próxima) em vez de esperar o prazo do ABYS. */
 if(TV&&av1s){try{console.log('WMOPT|dead|k=__OPT_K__|reason=av1-tv')}catch(_){}}return}
-for(var i=0;i<okq.length;i++)srcs.push(okq[i]);window.__wmNoPlay=1;try{var p=jwplayer();p.pause&&p.pause()}catch(_){}hush();
+for(var i=0;i<okq.length;i++)srcs.push(okq[i]);window.__wmNoPlay=1;try{var p=getPlayer();p&&p.pause&&p.pause()}catch(_){}hush();
 fetch(BASE+'abyss/ready?sid='+SID+'&list='+lst(okq)).then(function(r){log('ready '+r.status+' q='+okq.map(function(x){return x.q}).join(',')+(FLOW?' fluxo':' pedaços'));if(FLOW)flow();else for(var w=0;w<PUMPS;w++)pump()}).catch(function(e){log('ready-err '+e)})};
 s.forEach(function(x){meta(x).then(function(ok){pend--;if(TV&&x.av1)av1s++;
 if(ok){if(!sent){okq.push(x);if(okq.length===1)lt=setTimeout(send,LATE)}

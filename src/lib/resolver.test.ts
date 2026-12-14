@@ -922,25 +922,79 @@ describe('resolver oculto (regras puras)', () => {
     expect(rels).toEqual(['1080:0']);
   });
 
-  it('25/09: UPNS — pergunta à API se o vídeo existe; 404 = opção morta sem precisar do play', async () => {
-    const logs: string[] = [];
-    const origLog = console.log; console.log = (...a: unknown[]) => { logs.push(String(a[0])); };
+  it('14/12: ABYS v5 — lê it.fast.mp4 de abyssplayer() sem jwplayer, pausa player e faz ready com 480/720/1080', async () => {
+    const calls: string[] = [];
+    let paused = 0;
     const w = window as unknown as Record<string, unknown>;
-    const prevInj = w.__wmInj, prevUp = w.__wmUpns; w.__wmInj = undefined;
-    const pedidos: string[] = [];
-    const fakeFetch = (u: string) => { pedidos.push(u); return Promise.resolve({ status: 404 }); };
-    const loc = { hostname: 'embedplayapiupn.upns.xyz', hash: '#epzlri', href: 'https://embedplayapiupn.upns.xyz/#epzlri' };
+    const prev = w.__wmAbys; w.__wmAbys = undefined;
+    const origLog = console.log; console.log = () => {};
+    const ap = () => ({
+      pause: () => { paused++; },
+      getPlaylistItem: () => ({
+        fast: {
+          mp4: [
+            { src: 'https://storage.googleapis.com/mediastorage/1/a/992307920.mp4#mp4/chunk/1/992307920/2097152/480p/h264', height: 480, label: '480p' },
+            { src: 'https://storage.googleapis.com/mediastorage/1/b/1957707092.mp4#mp4/chunk/1/1957707092/2097152/720p/h264', height: 720, label: '720p' },
+            { src: 'https://storage.googleapis.com/mediastorage/1/c/4454374723.mp4#mp4/chunk/1/4454374723/2097152/1080p/h264', height: 1080, label: '1080p' },
+          ],
+        },
+      }),
+    });
+    const fakeFetch = (u: string) => {
+      if (u.startsWith('http://127.0.0.1:8099/abyss/next')) return new Promise(() => {});
+      if (u.startsWith('http://127.0.0.1:8099/')) { calls.push(decodeURIComponent(u)); return Promise.resolve({ status: 200, ok: true }); }
+      const total = Number(/\/(\d+)\.mp4/.exec(u)![1]);
+      return Promise.resolve({ status: 206, type: 'basic', body: null, headers: { get: (h: string) => (h === 'content-range' ? `bytes 0-1023/${total}` : null) }, arrayBuffer: () => Promise.resolve(new ArrayBuffer(1024)) });
+    };
     vi.useFakeTimers();
     try {
-      new Function('location', 'fetch', buildOptionCycleScript(CLICK_STEPS_F1).replace(/__OPT_K__/g, '2'))(loc, fakeFetch);
-      await vi.advanceTimersByTimeAsync(100);
+      new Function('location', 'abyssplayer', 'fetch', buildAbyssScript('sidv5'))({ hostname: 'player.abyssplayer.com' }, ap, fakeFetch);
+      await vi.advanceTimersByTimeAsync(2000);
     } finally {
-      vi.useRealTimers(); console.log = origLog; w.__wmInj = prevInj; w.__wmUpns = prevUp; document.body.innerHTML = '';
+      vi.useRealTimers(); console.log = origLog; w.__wmAbys = prev;
     }
-    expect(pedidos.length).toBe(1);
-    expect(pedidos[0]).toContain('/api/v1/video?id=epzlri&w=');
-    expect(logs).toContain('WMOPT|probe|k=2|status=404');
-    expect(logs).toContain('WMOPT|dead|k=2|reason=upns-404');
+    const ready = calls.filter(c => c.includes('/abyss/ready'));
+    expect(ready.length).toBe(1);
+    expect(ready[0]).toContain('"q":480');
+    expect(ready[0]).toContain('"q":720');
+    expect(ready[0]).toContain('"q":1080');
+    expect(paused).toBe(1);
+  });
+
+  it('25/09 + 14/12: UPNS — pergunta a /api/public/resolve; 404 JSON = opção morta; 200 = segue; 404 HTML cai no /api/v1/video', async () => {
+    const runUpns = async (responder: (u: string) => Promise<{ status: number; headers?: { get: (h: string) => string | null } }>) => {
+      const logs: string[] = [];
+      const pedidos: string[] = [];
+      const origLog = console.log; console.log = (...a: unknown[]) => { logs.push(String(a[0])); };
+      const w = window as unknown as Record<string, unknown>;
+      const prevInj = w.__wmInj, prevUp = w.__wmUpns; w.__wmInj = undefined;
+      const loc = { hostname: 'embedplayapiupn.upns.xyz', hash: '#epzlri', href: 'https://embedplayapiupn.upns.xyz/#epzlri' };
+      vi.useFakeTimers();
+      try {
+        new Function('location', 'fetch', buildOptionCycleScript(CLICK_STEPS_F1).replace(/__OPT_K__/g, '2'))(loc, (u: string) => { pedidos.push(u); return responder(u); });
+        await vi.advanceTimersByTimeAsync(100);
+      } finally {
+        vi.useRealTimers(); console.log = origLog; w.__wmInj = prevInj; w.__wmUpns = prevUp; document.body.innerHTML = '';
+      }
+      return { logs, pedidos };
+    };
+    const jsonH = { get: (h: string) => (h.toLowerCase() === 'content-type' ? 'application/json; charset=utf-8' : null) };
+    const htmlH = { get: (h: string) => (h.toLowerCase() === 'content-type' ? 'text/html; charset=utf-8' : null) };
+
+    const morto = await runUpns(() => Promise.resolve({ status: 404, headers: jsonH }));
+    expect(morto.pedidos).toEqual(['/api/public/resolve?file1=epzlri&host=embedplayapiupn.upns.xyz']);
+    expect(morto.logs).toContain('WMOPT|probe|k=2|status=404');
+    expect(morto.logs).toContain('WMOPT|dead|k=2|reason=upns-404');
+
+    const vivo = await runUpns(() => Promise.resolve({ status: 200, headers: jsonH }));
+    expect(vivo.pedidos).toHaveLength(1);
+    expect(vivo.logs).toContain('WMOPT|probe|k=2|status=200');
+    expect(vivo.logs.some(l => l.startsWith('WMOPT|dead'))).toBe(false);
+
+    const legado = await runUpns(u => Promise.resolve(u.startsWith('/api/public/resolve') ? { status: 404, headers: htmlH } : { status: 404 }));
+    expect(legado.pedidos).toHaveLength(2);
+    expect(legado.pedidos[1]).toContain('/api/v1/video?id=epzlri&w=');
+    expect(legado.logs).toContain('WMOPT|dead|k=2|reason=upns-404');
   });
 
   it('25/09: fora da UPNS não pergunta nada à API', async () => {

@@ -41,6 +41,7 @@ export function naoEConteudo(url: string): boolean {
   const u = url.toLowerCase();
   if (NAO_CONTEUDO.some((h) => u.includes(h))) return true;
   if (u.includes('/sora/')) return true;
+  if (u.includes('storage.googleapis.com/mediastorage/')) return true;
   return u.includes('googlevideo.com') && u.includes('source=youtube');
 }
 
