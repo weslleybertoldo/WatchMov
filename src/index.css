@@ -217,6 +217,16 @@ html:not(.tv) .toque:active:not(:disabled) {
   to { opacity: 1; transform: scale(1); }
 }
 
+@keyframes epHoldBar {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+.animate-ep-hold {
+  transform-origin: left;
+  animation: epHoldBar 3000ms linear forwards;
+}
+
 /* TV (W3 do app do Fire TV): sem mouse nem toque, o item focado pelas setas precisa aparecer
    de longe. O cartaz ganha o anel no pôster (MediaCard); o resto, contorno na cor do app.
    scroll-margin: o cabeçalho fixo não cobre o item que acabou de receber o foco. */

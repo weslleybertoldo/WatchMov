@@ -26,6 +26,7 @@ final class EpisodiosDados {
 
     static final class Ep {
         final int numero;
+        final int absoluto;
         final String nome;
         final String imagem;      // frame do episódio (TMDB w300) ou null
         final int minutos;        // duração (0 = sem)
@@ -33,20 +34,25 @@ final class EpisodiosDados {
         int pct;                  // progresso 0–100 de quem ainda não terminou (0 = sem barra)
         final String emBreve;     // "Em breve 12/09" (ainda não foi ao ar) ou null
 
-        Ep(int numero, String nome, String imagem, int minutos, boolean visto, int pct, String emBreve) {
-            this.numero = numero; this.nome = nome; this.imagem = imagem; this.minutos = minutos;
+        Ep(int numero, int absoluto, String nome, String imagem, int minutos, boolean visto, int pct, String emBreve) {
+            this.numero = numero; this.absoluto = absoluto; this.nome = nome; this.imagem = imagem; this.minutos = minutos;
             this.visto = visto; this.pct = pct; this.emBreve = emBreve;
+        }
+
+        /** "2/153" a partir da T2 (quando há temporadas anteriores); "2" na T1. */
+        String rotulo() {
+            return absoluto > numero ? (numero + "/" + absoluto) : String.valueOf(numero);
         }
     }
 
     /** Uma temporada do jeito que o app vê na abertura do player. */
     static final class Temporada {
-        final int numero, total, minutos;
+        final int numero, total, offset, minutos;
         final Set<Integer> vistos;
         final Map<Integer, Integer> pct;
 
-        Temporada(int numero, int total, int minutos, Set<Integer> vistos, Map<Integer, Integer> pct) {
-            this.numero = numero; this.total = total; this.minutos = minutos; this.vistos = vistos; this.pct = pct;
+        Temporada(int numero, int total, int offset, int minutos, Set<Integer> vistos, Map<Integer, Integer> pct) {
+            this.numero = numero; this.total = total; this.offset = offset; this.minutos = minutos; this.vistos = vistos; this.pct = pct;
         }
     }
 
@@ -93,7 +99,7 @@ final class EpisodiosDados {
                     String k = it.next();
                     try { pct.put(Integer.parseInt(k), Math.max(0, Math.min(100, p.optInt(k)))); } catch (NumberFormatException ignored) {}
                 }
-                mapa.put(n, new Temporada(n, Math.max(0, t.optInt("total", 0)), Math.max(0, t.optInt("min", 0)), vistos, pct));
+                mapa.put(n, new Temporada(n, Math.max(0, t.optInt("total", 0)), Math.max(0, t.optInt("offset", 0)), Math.max(0, t.optInt("min", 0)), vistos, pct));
                 numeros.add(n);
             }
             if (numeros.isEmpty()) return null;
@@ -117,21 +123,37 @@ final class EpisodiosDados {
      */
     static EpisodiosDados montar(Serie s, int temporada, String tmdbJson, String hoje) {
         Temporada t = s.temporadas.get(temporada);
+        int offset = t != null ? t.offset : 0;
+        if (offset == 0 && temporada > 1) {
+            for (Temporada outra : s.temporadas.values()) {
+                if (outra.numero > 0 && outra.numero < temporada && outra.total > 0) offset += outra.total;
+            }
+        }
         Map<Integer, JSONObject> info = new HashMap<>();
+        List<JSONObject> porIndice = new ArrayList<>();
+        int menor = Integer.MAX_VALUE;
         int maior = 0;
         if (tmdbJson != null) try {
             JSONArray arr = new JSONObject(tmdbJson).optJSONArray("episodes");
             if (arr != null) for (int i = 0; i < arr.length(); i++) {
                 JSONObject e = arr.optJSONObject(i);
                 if (e == null || e.optInt("episode_number", 0) <= 0) continue;
-                info.put(e.optInt("episode_number"), e);
-                maior = Math.max(maior, e.optInt("episode_number"));
+                int num = e.optInt("episode_number");
+                info.put(num, e);
+                porIndice.add(e);
+                menor = Math.min(menor, num);
+                maior = Math.max(maior, num);
             }
         } catch (Exception ignored) {}
-        int total = Math.max(t != null ? t.total : 0, maior);
+        int baseTotal = t != null ? t.total : 0;
+        boolean deslocado = !porIndice.isEmpty() && menor > 1 && (baseTotal > 0 ? menor > baseTotal : offset > 0);
+        int total = deslocado ? Math.max(baseTotal, porIndice.size()) : Math.max(baseTotal, maior);
         List<Ep> eps = new ArrayList<>();
         for (int n = 1; n <= total; n++) {
+            int abs = offset > 0 ? offset + n : n;
             JSONObject e = info.get(n);
+            if (e == null && abs != n) e = info.get(abs);
+            if (e == null && deslocado && n - 1 < porIndice.size()) e = porIndice.get(n - 1);
             String nome = e != null ? texto(e, "name") : null;
             String still = e != null ? texto(e, "still_path") : null;
             int min = e != null ? Math.max(0, e.optInt("runtime", 0)) : 0;
@@ -139,7 +161,7 @@ final class EpisodiosDados {
             boolean visto = t != null && t.vistos.contains(n);
             Integer p = t != null ? t.pct.get(n) : null;
             String air = e != null ? texto(e, "air_date") : null;
-            eps.add(new Ep(n, nome, still != null ? "https://image.tmdb.org/t/p/w300" + still : null, min, visto,
+            eps.add(new Ep(n, abs, nome, still != null ? "https://image.tmdb.org/t/p/w300" + still : null, min, visto,
                 visto || p == null ? 0 : p, emBreve(air, hoje)));
         }
         return new EpisodiosDados(temporada, s.numeros, eps);
@@ -185,7 +207,7 @@ final class EpisodiosDados {
         if (atual && !e.visto) return "Parou em " + relogio(posMs);
         if (e.visto) return "✓ Assistido";
         if (e.emBreve != null) return e.emBreve;
-        return e.minutos > 0 ? "E" + e.numero + " · " + e.minutos + " min" : "Episódio " + e.numero;
+        return e.minutos > 0 ? "E" + e.rotulo() + " · " + e.minutos + " min" : "Episódio " + e.rotulo();
     }
 
     /** 125000 ms → "02:05"; 1 h → "1:00:00". */
@@ -209,10 +231,10 @@ final class EpisodiosDados {
         }
     }
 
-    /** "Hunter x Hunter — T1 E4" → "Hunter x Hunter" (o título que o app manda pro player). */
+    /** "Hunter x Hunter — T1 E4" ou "Naruto Shippuden — T8 E12/163" → nome da série. */
     static String serieDoTitulo(String titulo) {
         if (titulo == null) return "";
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^(.*?)\\s+[—–-]\\s+T\\d+\\s+E\\d+\\s*$").matcher(titulo);
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^(.*?)\\s+[—–-]\\s+T\\d+\\s+E\\d+(?:/\\d+)?\\s*$").matcher(titulo);
         return m.find() ? m.group(1).trim() : titulo.trim();
     }
 }

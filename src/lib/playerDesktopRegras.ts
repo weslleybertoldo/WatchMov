@@ -320,23 +320,37 @@ export function episodioDaChave(chave: string | undefined): { temporada: number;
 export const urlTemporadaTmdb = (tmdb: number, temporada: number, chave: string) =>
   `https://api.themoviedb.org/3/tv/${tmdb}/season/${temporada}?api_key=${encodeURIComponent(chave)}&language=pt-BR`;
 
-export interface EpisodioDaLista { n: number; nome: string; imagem?: string; data?: string; minutos?: number }
+export interface EpisodioDaLista { n: number; abs?: number; nome: string; imagem?: string; data?: string; minutos?: number }
 
-/** Resposta da TMDB → episódios 1…total (o que ela não trouxe vira "Episódio N"). JSON torto = só os números. */
-export function episodiosDaTemporada(json: unknown, total: number): EpisodioDaLista[] {
+/**
+ * Resposta da TMDB → episódios 1…total (o que ela não trouxe vira "Episódio N"). JSON torto = só os números.
+ * Quando a TMDB usa numeração absoluta (ex.: Naruto Shippuden T8 = 152..175), não infla a lista para 175 itens:
+ * casa por `i`, depois `offset + i`, e por fim pela posição na lista deslocada.
+ */
+export function episodiosDaTemporada(json: unknown, total: number, offset = 0): EpisodioDaLista[] {
   const brutos = json && typeof json === 'object' && Array.isArray((json as { episodes?: unknown }).episodes)
     ? (json as { episodes: Record<string, unknown>[] }).episodes : [];
   const porNumero = new Map<number, Record<string, unknown>>();
-  for (const e of brutos) if (e && typeof e.episode_number === 'number') porNumero.set(e.episode_number, e);
-  const n = Math.max(total, ...porNumero.keys(), 0);
+  let menor = Infinity;
+  let maior = 0;
+  for (const e of brutos) {
+    if (e && typeof e.episode_number === 'number' && e.episode_number > 0) {
+      porNumero.set(e.episode_number, e);
+      menor = Math.min(menor, e.episode_number);
+      maior = Math.max(maior, e.episode_number);
+    }
+  }
+  const deslocado = brutos.length > 0 && menor > 1 && (total > 0 ? menor > total : offset > 0);
+  const n = deslocado ? Math.max(total, brutos.length) : Math.max(total, maior, 0);
   const out: EpisodioDaLista[] = [];
   for (let i = 1; i <= n; i++) {
-    const e = porNumero.get(i);
+    const abs = offset > 0 ? offset + i : undefined;
+    const e = porNumero.get(i) ?? (abs !== undefined ? porNumero.get(abs) : undefined) ?? (deslocado ? brutos[i - 1] : undefined);
     const nome = typeof e?.name === 'string' && e.name.trim() ? e.name.trim() : `Episódio ${i}`;
     const imagem = typeof e?.still_path === 'string' && e.still_path ? `https://image.tmdb.org/t/p/w300${e.still_path}` : undefined;
     const data = typeof e?.air_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(e.air_date) ? e.air_date : undefined;
     const minutos = typeof e?.runtime === 'number' && e.runtime > 0 ? e.runtime : undefined;
-    out.push({ n: i, nome, imagem, data, minutos });
+    out.push({ n: i, ...(abs !== undefined ? { abs } : {}), nome, imagem, data, minutos });
   }
   return out;
 }

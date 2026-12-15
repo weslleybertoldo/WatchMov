@@ -281,4 +281,44 @@ describe("useWatchStore", () => {
       expect(selects.wm_items).toBe(2);
     });
   });
+
+  describe("setSeasonWatched e setSeriesWatched", () => {
+    it("marca/desmarca temporada inteira e série completa em 1 gravação por ação", async () => {
+      const serie = {
+        id: "naruto", user_id: USER, section_id: null, title: "Naruto Shippuden", type: "series",
+        total_duration: null, watched_duration: 0, completed: false,
+        seasons: [
+          { id: "t1", number: 1, totalEpisodes: 3, watchedEpisodes: 0, episodeDuration: 23, watchedList: [] },
+          { id: "t2", number: 2, totalEpisodes: 2, watchedEpisodes: 0, episodeDuration: 23, watchedList: [] },
+        ],
+        comment: null, last_watched_at: null, created_at: "2025-01-01",
+        tmdb_id: 31910, imdb_id: null, poster_url: null, synopsis: null, genre: null, favorite: false, rating: null, votes: null,
+      };
+      setResp("wm_sections", "select", { data: [], error: null });
+      setResp("wm_items", "select", { data: [serie], error: null });
+
+      const { result } = renderHook(() => useWatchStore(USER));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      // Marcar T1 inteira
+      await act(async () => { await result.current.setSeasonWatched("naruto", 1, true); });
+      expect(result.current.data.items[0].seasons?.[0].watchedList).toEqual([1, 2, 3]);
+      expect(result.current.data.items[0].seasons?.[1].watchedList).toEqual([]);
+      expect(result.current.data.items[0].completed).toBe(false);
+
+      // Marcar série inteira
+      await act(async () => { await result.current.setSeriesWatched("naruto", true); });
+      expect(result.current.data.items[0].seasons?.[0].watchedList).toEqual([1, 2, 3]);
+      expect(result.current.data.items[0].seasons?.[1].watchedList).toEqual([1, 2]);
+      expect(result.current.data.items[0].completed).toBe(true);
+
+      // Desmarcar série inteira
+      await act(async () => { await result.current.setSeriesWatched("naruto", false); });
+      expect(result.current.data.items[0].seasons?.[0].watchedList).toEqual([]);
+      expect(result.current.data.items[0].seasons?.[1].watchedList).toEqual([]);
+      expect(result.current.data.items[0].completed).toBe(false);
+      expect(result.current.data.items[0].lastWatchedAt).toBeUndefined();
+      expect(updates.filter(u => u.table === "wm_items").length).toBe(3);
+    });
+  });
 });

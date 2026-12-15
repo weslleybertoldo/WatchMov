@@ -6,7 +6,9 @@
 // de episódios, duração padrão, assistidos e o progresso de quem parou no meio — e o player busca sozinho na TMDB o
 // nome, o frame e a data de cada episódio (EpisodiosDados.java lê este JSON).
 
-export interface TemporadaDoPlayer { n: number; total: number; min?: number; vistos: number[]; pct: Record<string, number> }
+import { episodiosAntesDaTemporada } from './episodioNumero';
+
+export interface TemporadaDoPlayer { n: number; total: number; offset?: number; min?: number; vistos: number[]; pct: Record<string, number> }
 export interface SerieDoPlayer { tmdb: number; chave: string; temporadas: TemporadaDoPlayer[] }
 
 export interface DadosDaSerie {
@@ -31,7 +33,8 @@ export function montarSerie(a: DadosDaSerie): SerieDoPlayer {
         const v = Math.min(100, Math.round((p.positionMs / p.durationMs) * 100));
         if (v > 0) pct[String(ep)] = v;   // barra só de quem parou no meio (a mesma regra da página da série)
       }
-      return { n: t.number, total: t.totalEpisodes, min: t.episodeDuration || undefined, vistos, pct };
+      const offset = episodiosAntesDaTemporada(a.temporadas, t.number);
+      return { n: t.number, total: t.totalEpisodes, ...(offset > 0 ? { offset } : {}), min: t.episodeDuration || undefined, vistos, pct };
     }),
   };
 }

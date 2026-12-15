@@ -25,7 +25,8 @@ describe('montarSerie (painel Episódios do player)', () => {
     expect(s.chave).toBe('k');
     expect(s.temporadas.map(t => t.n)).toEqual([1, 2, 3]);
     expect(s.temporadas[0]).toEqual({ n: 1, total: 62, min: 24, vistos: [1, 2, 3], pct: { 4: 9 } });
-    expect(s.temporadas[1]).toEqual({ n: 2, total: 74, min: undefined, vistos: [], pct: { 8: 100 } });
+    expect(s.temporadas[1]).toEqual({ n: 2, total: 74, offset: 62, min: undefined, vistos: [], pct: { 8: 100 } });
+    expect(s.temporadas[2].offset).toBe(136);
     expect(s.temporadas[2].pct).toEqual({});
   });
 

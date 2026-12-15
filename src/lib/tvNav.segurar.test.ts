@@ -138,4 +138,37 @@ describe('tvNav — segurar o OK na capa', () => {
     expect(segurou).toBe(0);
     expect(cliques).toBe(0);
   });
+
+  it('data-tv-hold="3000" (episódio) espera 3s e avisa início/fim pra barra visual', () => {
+    const ep = document.createElement('button');
+    ep.setAttribute('data-tv-hold', '3000');
+    ep.textContent = '2/153';
+    document.body.append(ep);
+    let epCliques = 0, epSegurou = 0, iniciou = 0, encerrou = 0;
+    ep.addEventListener('click', () => { epCliques++; });
+    ep.addEventListener('tv-segurar', () => { epSegurou++; });
+    ep.addEventListener('tv-segurar-inicio', () => { iniciou++; });
+    ep.addEventListener('tv-segurar-fim', () => { encerrou++; });
+    ep.focus();
+
+    // Soltar com 1s = clique normal (não dispara segurar)
+    ok(ep, 'keydown');
+    expect(iniciou).toBe(1);
+    vi.advanceTimersByTime(1000);
+    expect(epSegurou).toBe(0);
+    ok(ep, 'keyup');
+    expect(encerrou).toBe(1);
+    expect(epCliques).toBe(1);
+
+    // Segurar 3s completos = dispara tv-segurar sem abrir episódio
+    ok(ep, 'keydown');
+    expect(iniciou).toBe(2);
+    vi.advanceTimersByTime(2999);
+    expect(epSegurou).toBe(0);
+    vi.advanceTimersByTime(1);
+    expect(epSegurou).toBe(1);
+    expect(encerrou).toBe(2);
+    ok(ep, 'keyup');
+    expect(epCliques).toBe(1);
+  });
 });
