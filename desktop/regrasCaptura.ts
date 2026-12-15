@@ -9,7 +9,7 @@ const BLOQUEADOS = [
   'propellerads.', 'propu.', 'adnxs.', 'onclickalgo.', 'hilltopads.', 'juicyads.',
   'exoclick.', 'trafficjunky.', 'mgid.', 'revcontent.', 'outbrain.', 'taboola.',
   'redgarto.', 'blacked.com', 'masonry.blacked', 'clickadu.', 'adsterra.',
-  'monetag.', 'galaksion.', 'trafficstars.', 'eroadvertising.', 'vast.',
+  'monetag.', 'galaksion.', 'trafficstars.', 'eroadvertising.', 'vast.', 'agl004.',
 ];
 // Caminho de criativo de anúncio, mesmo em CDN neutra (= AD_PATHS).
 const CAMINHOS_DE_ANUNCIO = ['/gambling/', '/interstitial/', '/notifications/', '/creatives/', '/adasset'];
@@ -42,6 +42,7 @@ export function naoEConteudo(url: string): boolean {
   if (NAO_CONTEUDO.some((h) => u.includes(h))) return true;
   if (u.includes('/sora/')) return true;
   if (u.includes('storage.googleapis.com/mediastorage/')) return true;
+  if (u.includes('/content/stream/agl/')) return true;
   return u.includes('googlevideo.com') && u.includes('source=youtube');
 }
 

@@ -104,16 +104,19 @@ let midiaVista = false;
 // Só no PC: clique de VERDADE na verificação da Cloudflare (Fontes 5/6) e na lista de servidores do player final (ela
 // só aceita clique confiável: isTrusted). O APK remendava a página; aqui o script avisa onde clicar (WMCFTAP/WMCLICK)
 // e o processo principal clica com o mouse da janela escondida. Só no frame principal (as coordenadas são dele).
-const SCRIPT_DO_PC = '(function(){try{if(window.top!==window||window.__wmPc)return;window.__wmPc=1;var n=0,cl=0,ult=0;'
+const SCRIPT_DO_PC = '(function(){try{if(window.top!==window||window.__wmPc)return;window.__wmPc=1;var n=0,cl=0,ult=0,rep=false;'
   + 'var iv=setInterval(function(){n++;if(n>60){clearInterval(iv);return;}'
   + "var s=document.querySelector('.captcha-status');var ok=s&&/conclu/i.test(s.textContent||'');"
   + "if(!ok&&n%2===0){var b=document.querySelector('.cf-turnstile-placeholder')||document.querySelector('.captcha-box');"
   + "if(b){var r=b.getBoundingClientRect();if(r.width>100&&r.height>30)console.log('WMCFTAP|'+Math.round(r.left+28)+'|'+Math.round(r.top+r.height/2)+'|'+innerWidth+'|'+innerHeight);}}"
-  + "var box=typeof sfDomEl==='function'?sfDomEl('serverList'):null;"
+  + "var box=typeof sfDomEl==='function'?sfDomEl('serverList'):document.getElementById('serverList');"
   + "var list=box?box.querySelectorAll('a'):document.querySelectorAll('a[href=\"javascript:void(0)\"]');"
-  + "for(var i=0;i<list.length;i++){var a=list[i],t=(a.textContent||'').trim();if(/download|voltar/i.test(t))continue;"
-  + "if((box&&box.contains(a))||/servidor\\s+(principal|alternativo)/i.test(t)){var q=a.getBoundingClientRect();"
-  + "if(q.width>2&&q.height>2&&cl<3&&Date.now()-ult>5000){cl++;ult=Date.now();console.log('WMCLICK|'+Math.round(q.left+q.width/2)+'|'+Math.round(q.top+q.height/2)+'|'+innerWidth+'|'+innerHeight);}return;}}"
+  + "var valid=[],names=[];"
+  + "for(var i=0;i<list.length;i++){var a=list[i],t=(a.textContent||'').replace(/\\s+/g,' ').trim();if(!t||/download|voltar/i.test(t))continue;"
+  + "if((box&&box.contains(a))||/servidor\\s+(principal|alternativo)/i.test(t)){valid.push(a);names.push(t.split('|').join(' ').split('»').join(' ').slice(0,40));}}"
+  + "if(valid.length){var k=Number(window.__wmOptK)||1;if(k<1)k=1;var idx=k-1;if(idx>=valid.length)idx=valid.length-1;"
+  + "if(!rep){rep=true;console.log('WMOPT|n='+valid.length+'|names='+names.join('»'));console.log('WMOPT|click|k='+k+'|name='+names[idx]);}"
+  + "var q=valid[idx].getBoundingClientRect();if(q.width>2&&q.height>2&&cl<3&&Date.now()-ult>5000){cl++;ult=Date.now();console.log('WMCLICK|'+Math.round(q.left+q.width/2)+'|'+Math.round(q.top+q.height/2)+'|'+innerWidth+'|'+innerHeight);}return;}"
   + "var msg=box&&!box.querySelector('a')?String(box.innerText||'').trim():'';"
   + "if(msg){clearInterval(iv);console.log('WMOPT|none|reason='+(/foi poss/i.test(msg)?'f56-erro-servidores':'f56-sem-servidor')+'|host='+location.hostname);}"
   + '},1600);}catch(_){}})();';

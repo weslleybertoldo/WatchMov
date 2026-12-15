@@ -43,9 +43,10 @@ describe('Fonte 4 (Pomfy)', () => {
     expect(CLICK_STEPS_POMFY).toContain('.captcha-gate__play');
   });
 
-  it('3 páginas até o vídeo (~44 s no emulador) → prazo de 90 s, igual ao ABYS; as outras seguem com 45 s', () => {
+  it('3 páginas até o vídeo (~44 s no emulador) → prazo de 90 s, igual ao ABYS; MegaEmbed segue com 45 s', () => {
     expect(budgetFor('pomfy')).toBe(RESOLVER_BUDGET_ABYS_MS);
-    expect(budgetFor('embedmovies')).toBe(RESOLVER_BUDGET_MS);
+    expect(budgetFor('embedmovies')).toBe(RESOLVER_BUDGET_ABYS_MS);
+    expect(budgetFor('megaembed')).toBe(RESOLVER_BUDGET_MS);
   });
 
   it('na página da Pomfy clica "Assistir", depois o "Servidor 1" — nunca o 2 ("Em breve")', () => {
@@ -80,5 +81,56 @@ describe('Fonte 4 (Pomfy)', () => {
       win.__wmInj = prevInj;
       document.body.innerHTML = '';
     }
+  });
+
+  it('Pomfy com Servidor 1 e Servidor 2 disponíveis entra no ciclo WMOPT e alterna K=1 → Servidor 1 e K=2 → Servidor 2', () => {
+    const rodar = (k: number, s1Disp: boolean, s2Disp: boolean) => {
+      document.body.innerHTML = '<button id="assistir">Assistir</button>'
+        + '<div id="modal" hidden>'
+        + `<button id="s1"${s1Disp ? '' : ' disabled'}><span>Servidor 1</span><em>${s1Disp ? 'Disponível' : 'Em breve'}</em></button>`
+        + `<button id="s2"${s2Disp ? '' : ' disabled'}><span>Servidor 2</span><em>${s2Disp ? 'Disponível' : 'Em breve'}</em></button>`
+        + '</div>';
+      const cliques: string[] = [];
+      const logs: string[] = [];
+      const origLog = console.log;
+      console.log = (...a: unknown[]) => logs.push(String(a[0]));
+      document.getElementById('assistir')!.addEventListener('click', () => { cliques.push('assistir'); document.getElementById('modal')!.removeAttribute('hidden'); });
+      document.getElementById('s1')!.addEventListener('click', () => cliques.push('servidor 1'));
+      document.getElementById('s2')!.addEventListener('click', () => cliques.push('servidor 2'));
+      const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+        const w = this.closest('[hidden]') ? 0 : 100;
+        return { width: w, height: w / 2, top: 0, left: 0, right: w, bottom: w / 2, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      });
+      const win = window as unknown as Record<string, unknown>;
+      const prevInj = win.__wmInj;
+      win.__wmInj = undefined;
+      vi.useFakeTimers();
+      try {
+        new Function(buildOptionCycleScript(CLICK_STEPS_POMFY).replace(/__OPT_K__/g, String(k)))();
+        vi.advanceTimersByTime(650);
+      } finally {
+        vi.useRealTimers();
+        rect.mockRestore();
+        console.log = origLog;
+        win.__wmInj = prevInj;
+        document.body.innerHTML = '';
+      }
+      return { cliques, logs };
+    };
+
+    const r1 = rodar(1, true, true);
+    expect(r1.logs).toContain('WMOPT|n=2|names=Servidor 1»Servidor 2');
+    expect(r1.logs).toContain('WMOPT|click|k=1|name=Servidor 1');
+    expect(r1.cliques).toEqual(['assistir', 'servidor 1']);
+
+    const r2 = rodar(2, true, true);
+    expect(r2.logs).toContain('WMOPT|n=2|names=Servidor 1»Servidor 2');
+    expect(r2.logs).toContain('WMOPT|click|k=2|name=Servidor 2');
+    expect(r2.cliques).toEqual(['assistir', 'servidor 2']);
+
+    const rSo2 = rodar(1, false, true);
+    expect(rSo2.logs).toContain('WMOPT|n=1|names=Servidor 2');
+    expect(rSo2.logs).toContain('WMOPT|click|k=1|name=Servidor 2');
+    expect(rSo2.cliques).toEqual(['assistir', 'servidor 2']);
   });
 });

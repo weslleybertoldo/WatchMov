@@ -56,7 +56,9 @@ public class StreamSnifferPlugin extends Plugin {
         "exoclick.", "trafficjunky.", "mgid.", "revcontent.", "outbrain.", "taboola.",
         // criativos de vídeo-anúncio vistos poluindo o picker (09/08): apostas/adulto
         "redgarto.", "blacked.com", "masonry.blacked", "clickadu.", "adsterra.",
-        "monetag.", "galaksion.", "trafficstars.", "eroadvertising.", "vast."
+        "monetag.", "galaksion.", "trafficstars.", "eroadvertising.", "vast.",
+        // 14/12/2026: pré-roll VAST do VIP Player (embedplayer2.xyz, Fonte 1) sequestrava o sniffer antes do filme real
+        "agl004."
     };
 
     // Paths típicos de criativo de anúncio (mesmo em CDN "neutra"): nunca é o conteúdo.
@@ -91,6 +93,8 @@ public class StreamSnifferPlugin extends Plugin {
         // MP4 virtual do AbyssPlayer v5 (`storage.googleapis.com/mediastorage/.../*.mp4`): só existe no Service
         // Worker do frame abyssplayer.com (fora dele dá HTTP 403). Toca via /abyss/ do ProxyServer.
         if (u.contains("storage.googleapis.com/mediastorage/")) return true;
+        // Pré-roll de anúncio servido no VIP Player (embedplayer2.xyz, 14/12/2026): nunca é o filme/episódio.
+        if (u.contains("/content/stream/agl/")) return true;
         // Blogger entrega o episódio via googlevideo (source=blogger — MANTÉM); trailer/anúncio
         // do YouTube vem do mesmo CDN com source=youtube → lixo.
         return u.contains("googlevideo.com") && u.contains("source=youtube");
@@ -291,18 +295,27 @@ public class StreamSnifferPlugin extends Plugin {
     // 04/11/2026: a lista chega pelo POST /player/bootstrap DEPOIS da página completa (A Odisseia na Fonte 6 pulava
     // pra Fonte 7) e a página tenta até 3× com 12 s cada → espera até ~42 s e só desiste quando a PÁGINA escreve na
     // lista que não há servidor ("Nenhum servidor nesta opção.") ou que falhou ("Não foi possível carregar…").
+    // 14/12/2026: integra TODAS as opções da `#serverList` (Servidor Principal / Alternativo / …) no ciclo WMOPT
+    // usando `window.__wmOptK` (definido pelo buildOptionCycleScript), em vez de clicar sempre só no 1º item.
     private static final String HOOK_AUTO_SERVER_PLAY =
         "<script>(function(){try{"
         + "var done=false,n=0,iv=setInterval(function(){"
         + "n++;if(done||n>120){clearInterval(iv);return;}"
-        + "var box=typeof sfDomEl==='function'?sfDomEl('serverList'):null;"
+        + "var box=typeof sfDomEl==='function'?sfDomEl('serverList'):document.getElementById('serverList');"
         + "var list=box?box.querySelectorAll('a'):document.querySelectorAll('a[href=\"javascript:void(0)\"]');"
+        + "var valid=[],names=[];"
         + "for(var i=0;i<list.length;i++){"
-        + "var a=list[i],t=(a.textContent||'').trim();"
-        + "if(/download|voltar/i.test(t))continue;"
+        + "var a=list[i],t=(a.textContent||'').replace(/\\s+/g,' ').trim();"
+        + "if(!t||/download|voltar/i.test(t))continue;"
         + "if((box&&box.contains(a))||/servidor\\s+(principal|alternativo)/i.test(t)){"
-        + "done=true;clearInterval(iv);a.click();return;"
+        + "valid.push(a);names.push(t.split('|').join(' ').split('»').join(' ').slice(0,40));"
         + "}"
+        + "}"
+        + "if(valid.length){"
+        + "done=true;clearInterval(iv);"
+        + "var k=Number(window.__wmOptK)||1;if(k<1)k=1;var idx=k-1;if(idx>=valid.length)idx=valid.length-1;"
+        + "try{console.log('WMOPT|n='+valid.length+'|names='+names.join('»'));console.log('WMOPT|click|k='+k+'|name='+names[idx]);}catch(_){}"
+        + "valid[idx].click();return;"
         + "}"
         + "var msg=box&&!box.querySelector('a')?String(box.innerText||box.textContent||'').trim():'';"
         + "if(msg){done=true;clearInterval(iv);try{console.log('WMOPT|none|reason='+(/foi poss/i.test(msg)?'f56-erro-servidores':'f56-sem-servidor')+'|host='+location.hostname);}catch(_){}}"
