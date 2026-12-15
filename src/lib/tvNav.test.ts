@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { inicioDaSetinha, noTopoDaPagina, pickNext, voltaProTopo, type Box } from './tvNav';
+import { inicioDaSetinha, noTopoDaPagina, pickNext, voltaProTopo, alvoRolagemVertical, alvoRolagemHorizontal, type Box } from './tvNav';
 
 const box = (left: number, top: number, w: number, h: number): Box => ({ left, top, right: left + w, bottom: top + h });
 
@@ -116,5 +116,21 @@ describe('topo da página na TV', () => {
   it('item mais embaixo só rola o necessário', () => {
     expect(voltaProTopo(false, 466, 513)).toBe(false);
     expect(voltaProTopo(false, 1200, 513)).toBe(false);
+  });
+
+  it('centraliza o item focado no centro vertical da área útil (abaixo do header fixo)', () => {
+    // Tela TV 540px, header 56px → área útil 56..540 (centro = 298px).
+    // Card 3/11 em 820..940 (centro = 880) → scrollY alvo = 880 - 298 = 582 (fica em 238..358 na tela).
+    expect(alvoRolagemVertical(820, 940, 540, 56, 1500)).toBe(582);
+    // Card perto do topo que cabe com a página em 0 → fica em 0.
+    expect(alvoRolagemVertical(280, 420, 540, 56, 1500)).toBe(0);
+    // Perto do rodapé → respeita o limite máximo rolável.
+    expect(alvoRolagemVertical(1800, 1920, 540, 56, 1500)).toBe(1500);
+  });
+
+  it('centraliza o item na horizontal dentro de uma fileira rolável', () => {
+    expect(alvoRolagemHorizontal(600, 720, 960, 1200)).toBe(180);
+    expect(alvoRolagemHorizontal(20, 140, 960, 1200)).toBe(0);
+    expect(alvoRolagemHorizontal(2000, 2120, 960, 1200)).toBe(1200);
   });
 });

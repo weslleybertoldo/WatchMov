@@ -320,5 +320,58 @@ describe("useWatchStore", () => {
       expect(result.current.data.items[0].lastWatchedAt).toBeUndefined();
       expect(updates.filter(u => u.table === "wm_items").length).toBe(3);
     });
+
+    it("desmarcar 1 ep após marcar série toda volta completed=false e devolve pro Continuar assistindo", async () => {
+      const serie = {
+        id: "naruto2", user_id: USER, section_id: null, title: "Naruto Shippuden", type: "series",
+        total_duration: null, watched_duration: 0, completed: false,
+        seasons: [
+          { id: "t1", number: 1, totalEpisodes: 2, watchedEpisodes: 0, episodeDuration: 23, watchedList: [] },
+          { id: "t2", number: 2, totalEpisodes: 2, watchedEpisodes: 0, episodeDuration: 23, watchedList: [] },
+        ],
+        comment: null, last_watched_at: null, created_at: "2025-01-01",
+        tmdb_id: 31910, imdb_id: null, poster_url: null, synopsis: null, genre: null, favorite: false, rating: null, votes: null,
+      };
+      setResp("wm_sections", "select", { data: [], error: null });
+      setResp("wm_items", "select", { data: [serie], error: null });
+
+      const { result } = renderHook(() => useWatchStore(USER));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      // Marca série toda → 100% assistida, sai do Continuar assistindo
+      await act(async () => { await result.current.setSeriesWatched("naruto2", true); });
+      expect(result.current.data.items[0].completed).toBe(true);
+      expect(result.current.continueWatching.map(i => i.id)).not.toContain("naruto2");
+
+      // Desmarca 1 episódio (segurar 3s) → completed volta pra false e volta pro Continuar assistindo
+      await act(async () => { await result.current.setEpisodeWatched("naruto2", 2, 1, false); });
+      expect(result.current.data.items[0].completed).toBe(false);
+      expect(result.current.continueWatching.map(i => i.id)).toContain("naruto2");
+      const ultimoUpdate = updates.filter(u => u.table === "wm_items").at(-1)?.payload as { completed?: boolean };
+      expect(ultimoUpdate.completed).toBe(false);
+
+      // Remarca o último episódio que faltava → completed volta pra true e sai do Continuar assistindo
+      await act(async () => { await result.current.setEpisodeWatched("naruto2", 2, 1, true); });
+      expect(result.current.data.items[0].completed).toBe(true);
+      expect(result.current.continueWatching.map(i => i.id)).not.toContain("naruto2");
+    });
+
+    it("série com completed=true antigo no banco mas <100% dos eps assistidos continua aparecendo no Continuar assistindo", async () => {
+      const serie = {
+        id: "naruto-legado", user_id: USER, section_id: null, title: "Naruto Shippuden", type: "series",
+        total_duration: null, watched_duration: 0, completed: true,
+        seasons: [
+          { id: "t1", number: 1, totalEpisodes: 3, watchedEpisodes: 2, episodeDuration: 23, watchedList: [1, 3] },
+        ],
+        comment: null, last_watched_at: "2026-12-15T03:52:44Z", created_at: "2025-01-01",
+        tmdb_id: 31910, imdb_id: null, poster_url: null, synopsis: null, genre: null, favorite: false, rating: null, votes: null,
+      };
+      setResp("wm_sections", "select", { data: [], error: null });
+      setResp("wm_items", "select", { data: [serie], error: null });
+
+      const { result } = renderHook(() => useWatchStore(USER));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(result.current.continueWatching.map(i => i.id)).toContain("naruto-legado");
+    });
   });
 });

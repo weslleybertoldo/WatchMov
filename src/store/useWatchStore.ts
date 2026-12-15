@@ -411,8 +411,20 @@ export function useWatchStore(userId?: string) {
     };
   }, [userId, loadFromDB]);
 
+// Todas as temporadas conhecidas têm 100% dos episódios assistidos?
+function todasTemporadasVistas(seasons: Season[] | undefined): boolean {
+  const validas = (seasons || []).filter(s => (s.totalEpisodes || 0) > 0);
+  if (!validas.length) return false;
+  return validas.every(s => {
+    const list = s.watchedList ?? Array.from({ length: s.watchedEpisodes || 0 }, (_, i) => i + 1);
+    const seen = new Set(list.filter(e => e >= 1 && e <= s.totalEpisodes));
+    return seen.size >= s.totalEpisodes;
+  });
+}
+
   const incrementEpisode = useCallback(async (itemId: string, seasonId: string) => {
     let updatedSeasons: Season[] | undefined;
+    let updatedCompleted = false;
     const lastWatchedAt = new Date().toISOString();
 
     setData(prev => {
@@ -423,20 +435,23 @@ export function useWatchStore(userId?: string) {
           return { ...s, watchedEpisodes: s.watchedEpisodes + 1 };
         });
         updatedSeasons = seasons;
-        return { ...item, seasons, lastWatchedAt };
+        updatedCompleted = todasTemporadasVistas(seasons);
+        return { ...item, seasons, completed: updatedCompleted, lastWatchedAt };
       });
       return { ...prev, items };
     });
 
     if (updatedSeasons) {
       const seasonsSnapshot = updatedSeasons;
+      const completedSnapshot = updatedCompleted;
       enqueueItemWrite(itemId, async () => {
         // Re-read latest from ref to send the freshest version, mitigating
         // out-of-order writes on rapid increment/decrement clicks.
         const current = itemsRef.current.find(i => i.id === itemId);
         const seasons = current?.seasons ?? seasonsSnapshot;
+        const completed = current ? todasTemporadasVistas(current.seasons) : completedSnapshot;
         const { error } = await supabase.from('wm_items')
-          .update({ seasons, last_watched_at: lastWatchedAt })
+          .update({ seasons, completed, last_watched_at: lastWatchedAt })
           .eq('id', itemId);
         if (error) {
           reportDbError('salvar episodio', error);
@@ -485,24 +500,28 @@ export function useWatchStore(userId?: string) {
     // "funcionava". Com a fila serializada por item, mandar o snapshot desta chamada é
     // seguro: a próxima marcação parte do ref já atualizado (superconjunto).
     let nextSeasons = fichaAtual ? aplicar(fichaAtual.seasons) : undefined;
+    let nextCompleted = fichaAtual ? todasTemporadasVistas(nextSeasons) : false;
     if (fichaAtual && nextSeasons) {
       const atualizadas = nextSeasons;
-      itemsRef.current = itemsRef.current.map(i => i.id === itemId ? { ...i, seasons: atualizadas, lastWatchedAt } : i);
+      const comp = nextCompleted;
+      itemsRef.current = itemsRef.current.map(i => i.id === itemId ? { ...i, seasons: atualizadas, completed: comp, lastWatchedAt } : i);
     }
     setData(prev => {
       const items = prev.items.map(item => {
         if (item.id !== itemId || !item.seasons) return item;
         const seasons = aplicar(item.seasons) ?? item.seasons;
-        if (!nextSeasons) nextSeasons = seasons;   // ficha recém-criada, ainda fora do ref
-        return { ...item, seasons, lastWatchedAt };
+        const completed = todasTemporadasVistas(seasons);
+        if (!nextSeasons) { nextSeasons = seasons; nextCompleted = completed; }   // ficha recém-criada, ainda fora do ref
+        return { ...item, seasons, completed, lastWatchedAt };
       });
       return { ...prev, items };
     });
     if (nextSeasons) {
       const snapshot = nextSeasons;
+      const comp = nextCompleted;
       enqueueItemWrite(itemId, async () => {
         const { error } = await supabase.from('wm_items')
-          .update({ seasons: snapshot, last_watched_at: lastWatchedAt }).eq('id', itemId);
+          .update({ seasons: snapshot, completed: comp, last_watched_at: lastWatchedAt }).eq('id', itemId);
         if (error) { reportDbError('salvar episodio', error); loadFromDB(); }
       });
     }
@@ -516,12 +535,10 @@ export function useWatchStore(userId?: string) {
       const list = watched ? Array.from({ length: Math.max(0, s.totalEpisodes) }, (_, i) => i + 1) : [];
       return { ...s, watchedList: list, watchedEpisodes: list.length, partialEpisodeTime: undefined };
     });
-    const tudoVisto = (seasons: Season[] | undefined): boolean =>
-      !!seasons?.length && seasons.every(s => (s.totalEpisodes || 0) > 0 && (s.watchedList?.length ?? s.watchedEpisodes ?? 0) >= s.totalEpisodes);
 
     const fichaAtual = itemsRef.current.find(i => i.id === itemId);
     let nextSeasons = fichaAtual ? aplicar(fichaAtual.seasons) : undefined;
-    let nextCompleted = fichaAtual ? tudoVisto(nextSeasons) : false;
+    let nextCompleted = fichaAtual ? todasTemporadasVistas(nextSeasons) : false;
     if (fichaAtual && nextSeasons) {
       const atualizadas = nextSeasons;
       const comp = nextCompleted;
@@ -532,7 +549,7 @@ export function useWatchStore(userId?: string) {
       items: prev.items.map(item => {
         if (item.id !== itemId || !item.seasons) return item;
         const seasons = aplicar(item.seasons) ?? item.seasons;
-        const completed = tudoVisto(seasons);
+        const completed = todasTemporadasVistas(seasons);
         if (!nextSeasons) { nextSeasons = seasons; nextCompleted = completed; }
         return { ...item, seasons, completed, lastWatchedAt };
       }),
@@ -602,6 +619,7 @@ export function useWatchStore(userId?: string) {
 
   const decrementEpisode = useCallback(async (itemId: string, seasonId: string) => {
     let updatedSeasons: Season[] | undefined;
+    let updatedCompleted = false;
     const lastWatchedAt = new Date().toISOString();
 
     setData(prev => {
@@ -612,18 +630,21 @@ export function useWatchStore(userId?: string) {
           return { ...s, watchedEpisodes: s.watchedEpisodes - 1 };
         });
         updatedSeasons = seasons;
-        return { ...item, seasons, lastWatchedAt };
+        updatedCompleted = todasTemporadasVistas(seasons);
+        return { ...item, seasons, completed: updatedCompleted, lastWatchedAt };
       });
       return { ...prev, items };
     });
 
     if (updatedSeasons) {
       const seasonsSnapshot = updatedSeasons;
+      const completedSnapshot = updatedCompleted;
       enqueueItemWrite(itemId, async () => {
         const current = itemsRef.current.find(i => i.id === itemId);
         const seasons = current?.seasons ?? seasonsSnapshot;
+        const completed = current ? todasTemporadasVistas(current.seasons) : completedSnapshot;
         const { error } = await supabase.from('wm_items')
-          .update({ seasons, last_watched_at: lastWatchedAt })
+          .update({ seasons, completed, last_watched_at: lastWatchedAt })
           .eq('id', itemId);
         if (error) {
           reportDbError('salvar episodio', error);
@@ -640,18 +661,19 @@ export function useWatchStore(userId?: string) {
       const items = prev.items.map(item => {
         if (item.id !== itemId || !item.seasons) return item;
         const seasons = item.seasons.map(s =>
-          s.id === seasonId ? { ...s, watchedEpisodes: 0, partialEpisodeTime: undefined } : s
+          s.id === seasonId ? { ...s, watchedEpisodes: 0, watchedList: [], partialEpisodeTime: undefined } : s
         );
         updatedSeasons = seasons;
-        return { ...item, seasons };
+        return { ...item, seasons, completed: todasTemporadasVistas(seasons) };
       });
       return { ...prev, items };
     });
 
     if (updatedSeasons) {
       const snapshot = updatedSeasons;
+      const comp = todasTemporadasVistas(snapshot);
       enqueueItemWrite(itemId, async () => {
-        const { error } = await supabase.from('wm_items').update({ seasons: snapshot }).eq('id', itemId);
+        const { error } = await supabase.from('wm_items').update({ seasons: snapshot, completed: comp }).eq('id', itemId);
         if (error) {
           reportDbError('zerar temporada', error);
           loadFromDB();
@@ -670,9 +692,9 @@ export function useWatchStore(userId?: string) {
           dbUpdate = { watched_duration: 0, completed: false };
           return { ...item, watchedDuration: 0, completed: false };
         }
-        const seasons = item.seasons?.map(s => ({ ...s, watchedEpisodes: 0, partialEpisodeTime: undefined }));
-        dbUpdate = { seasons };
-        return { ...item, seasons };
+        const seasons = item.seasons?.map(s => ({ ...s, watchedEpisodes: 0, watchedList: [], partialEpisodeTime: undefined }));
+        dbUpdate = { seasons, completed: false };
+        return { ...item, seasons, completed: false };
       });
       return { ...prev, items };
     });
@@ -742,12 +764,15 @@ export function useWatchStore(userId?: string) {
   // Selectors de streaming
   // Inclui também itens só abertos (lastWatchedAt) — players BR não disparam evento
   // de progresso/conclusão, então séries não acumulariam watchedEpisodes.
-  // Série com TODOS os episódios assistidos sai (isSeriesFinished) — "concluída" pra
-  // série é isso; `completed` só é gravado pra filme.
+  // Série/anime só sai quando 100% dos episódios estão assistidos (isSeriesFinished);
+  // filme usa `completed`. Assim, desmarcar 1 ep ou sair temporada nova nunca deixa a série escondida.
   // W2 do raio-x (02/11/2026): as duas listas só são refeitas quando a biblioteca muda — eram listas novas a cada
   // desenho e as fileiras do Início (memo) redesenhariam todas as capas à toa.
   const continueWatching = useMemo(() => data.items
-    .filter(i => !i.completed && !isSeriesFinished(i) && !escondidoDoContinuar(i) && ((i.watchedDuration || 0) > 0 || (i.seasons?.some(s => s.watchedEpisodes > 0) ?? false) || !!i.lastWatchedAt))
+    .filter(i => {
+      const concluido = i.type === 'series' ? isSeriesFinished(i) : !!i.completed;
+      return !concluido && !escondidoDoContinuar(i) && ((i.watchedDuration || 0) > 0 || (i.seasons?.some(s => s.watchedEpisodes > 0) ?? false) || !!i.lastWatchedAt);
+    })
     .sort((a, b) => (b.lastWatchedAt ? new Date(b.lastWatchedAt).getTime() : 0) - (a.lastWatchedAt ? new Date(a.lastWatchedAt).getTime() : 0)), [data.items]);
 
   const myList = useMemo(() => data.items

@@ -222,4 +222,36 @@ describe('MediaDetail — numeração ep/total, capas T8, segurar 3s e marcar te
       expect(store.setSeriesWatched).toHaveBeenCalledWith('item-naruto', true);
     });
   });
+
+  it('cabeçalho usa a mediana das durações reais dos episódios da temporada carregada', async () => {
+    const tmdbMod = await import('@/lib/tmdb');
+    vi.mocked(tmdbMod.getDetails).mockResolvedValueOnce({
+      ...mockDetails,
+      tmdbId: 103540,
+      title: 'Percy Jackson e os Olimpianos',
+      seasons: [{ number: 1, totalEpisodes: 6, episodeDuration: 48 }],
+    });
+    vi.mocked(tmdbMod.getSeasonEpisodes).mockResolvedValueOnce([
+      { number: 1, runtime: 39 },
+      { number: 2, runtime: 44 },
+      { number: 3, runtime: 45 },
+      { number: 4, runtime: 34 },
+      { number: 5, runtime: 40 },
+      { number: 6, runtime: 33 },
+    ]);
+    const item = makeItem();
+    const store = {
+      data: { items: [item] },
+      upsertLibraryItem: vi.fn(async () => item),
+      updateItem: vi.fn(),
+      incrementEpisode: vi.fn(),
+      setEpisodeWatched: vi.fn(),
+      setSeasonWatched: vi.fn(),
+      setSeriesWatched: vi.fn(),
+      salvarProgresso: vi.fn(),
+    };
+    render(<MediaDetail media={{ ...media, tmdbId: 103540, title: 'Percy Jackson e os Olimpianos' }} store={store} onBack={() => {}} />);
+    expect(await screen.findByText('40min/ep')).toBeTruthy();
+    expect(screen.queryByText('24min/ep')).toBeNull();
+  });
 });

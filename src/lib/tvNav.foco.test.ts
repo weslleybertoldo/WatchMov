@@ -101,4 +101,39 @@ describe('tvNav — recuperação quando o foco cai em container/scroller', () =
 
     expect(document.activeElement?.id).toBe('hero');
   });
+
+  it('seletor/popup aberto (role=listbox/menu / data-tv-popup) prende o foco só dentro dele (↓ na última opção não escapa pro fundo)', () => {
+    const popup = document.createElement('div');
+    popup.setAttribute('role', 'listbox');
+    popup.setAttribute('data-tv-popup', '');
+    popup.setAttribute('data-state', 'open');
+    popup.setAttribute('data-box', '100,120,180,100');
+    popup.innerHTML = `
+      <button id="opt1" data-box="104,124,170,32">Ação</button>
+      <button id="opt2" data-box="104,160,170,32">Fantasia</button>
+    `;
+    document.body.appendChild(popup);
+
+    const opt1 = document.getElementById('opt1')!;
+    const opt2 = document.getElementById('opt2')!;
+    opt1.focus();
+
+    // ↑ na primeira opção não escapa pro cabeçalho nem pro hero
+    seta('ArrowUp');
+    expect(document.activeElement).toBe(opt1);
+
+    // ↓ vai pra segunda opção dentro do seletor
+    seta('ArrowDown');
+    expect(document.activeElement).toBe(opt2);
+
+    // ↓ na última opção NÃO escapa pros cartazes atrás (c1/c2)
+    seta('ArrowDown');
+    expect(document.activeElement).toBe(opt2);
+
+    // ← e → também não escapam do seletor
+    seta('ArrowLeft');
+    expect(document.activeElement).toBe(opt2);
+    seta('ArrowRight');
+    expect(document.activeElement).toBe(opt2);
+  });
 });

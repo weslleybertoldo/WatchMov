@@ -21,6 +21,7 @@ import { downloadAsMp4, useMp4, removeMp4 } from '@/lib/mp4Download';
 import { setLogProvider, logPlaybackError } from '@/lib/playbackLog';
 import { textoDaBusca, BUSCA_TEMPO, type ResultadoBusca } from '@/lib/fonteTempo';
 import { isTv } from '@/lib/device';
+import { useAndroidBackButton } from '@/hooks/use-android-back';
 
 // Sinaliza (entre remounts) que o usuário veio do "Próximo ep" — o novo ep abre
 // no reprodutor se já tiver link capturado.
@@ -621,11 +622,65 @@ export default function VideoPlayer(props: VideoPlayerProps) {
 
   // TV: a lista de fontes abre com o foco na fonte atual (sem toque, o foco ficava no botão lá embaixo).
   const sourceListRef = useRef<HTMLDivElement>(null);
+  const moreListRef = useRef<HTMLDivElement>(null);
+  const pickerDialogRef = useRef<HTMLDivElement>(null);
+  const sourceBtnRef = useRef<HTMLButtonElement>(null);
+  const moreBtnRef = useRef<HTMLButtonElement>(null);
+  const pickerBtnRef = useRef<HTMLButtonElement>(null);
+
+  const fecharSource = () => {
+    setSourceOpen(false);
+    requestAnimationFrame(() => sourceBtnRef.current?.focus({ preventScroll: true }));
+  };
+  const fecharMore = () => {
+    setMoreOpen(false);
+    requestAnimationFrame(() => moreBtnRef.current?.focus({ preventScroll: true }));
+  };
+  const fecharPicker = () => {
+    setPickerOpen(false);
+    requestAnimationFrame(() => pickerBtnRef.current?.focus({ preventScroll: true }));
+  };
+
   useEffect(() => {
     if (!sourceOpen || !isTv()) return;
     const lista = sourceListRef.current;
-    (lista?.querySelector<HTMLElement>('[data-atual]') ?? lista?.querySelector<HTMLElement>('button'))?.focus();
+    (lista?.querySelector<HTMLElement>('[data-atual]') ?? lista?.querySelector<HTMLElement>('button'))?.focus({ preventScroll: true });
   }, [sourceOpen]);
+
+  useEffect(() => {
+    if (!moreOpen || !isTv()) return;
+    moreListRef.current?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
+  }, [moreOpen]);
+
+  useEffect(() => {
+    if (!pickerOpen || !isTv()) return;
+    pickerDialogRef.current?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
+  }, [pickerOpen]);
+
+  // Voltar na TV/Android: com qualquer seletor/popup aberto no reprodutor/servidor, o 1º Voltar
+  // só fecha o seletor (devolvendo foco ao botão); o próximo Voltar fecha o player.
+  useAndroidBackButton(() => {
+    if (!open) return false;
+    if (castOpen) { setCastOpen(false); return true; }
+    if (pickerOpen) { fecharPicker(); return true; }
+    if (sourceOpen) { fecharSource(); return true; }
+    if (moreOpen) { fecharMore(); return true; }
+    return false;
+  });
+
+  useEffect(() => {
+    if (!open || (!pickerOpen && !sourceOpen && !moreOpen)) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' && e.key !== 'GoBack' && e.key !== 'BrowserBack') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (pickerOpen) fecharPicker();
+      else if (sourceOpen) fecharSource();
+      else if (moreOpen) fecharMore();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open, pickerOpen, sourceOpen, moreOpen]);
 
   // Fechou o título → o motor (WebView oculto do ABYS) morre com ele.
   useEffect(() => { if (!open) { keepEngineRef.current = false; stopResolver(false); } }, [open]);
@@ -930,7 +985,7 @@ export default function VideoPlayer(props: VideoPlayerProps) {
         <div className="flex items-center gap-1 shrink-0">
           {isTv() && chipResolvedor}
           {/* Botão SEMPRE visível: lista de links capturados (escolher / servidor). */}
-          <Button variant="ghost" size="icon" className="relative h-9 w-9 text-white/80 hover:text-white hover:bg-white/10"
+          <Button ref={pickerBtnRef} variant="ghost" size="icon" className="relative h-9 w-9 text-white/80 hover:text-white hover:bg-white/10"
             title="Links do vídeo" onClick={() => setPickerOpen(true)}>
             <ListVideo className="w-5 h-5" />
             {capturedList.length > 0 && (
@@ -938,19 +993,22 @@ export default function VideoPlayer(props: VideoPlayerProps) {
             )}
           </Button>
           <div className="relative">
-            <Button variant="ghost" size="icon" className="h-9 w-9 text-white/80 hover:text-white hover:bg-white/10" title="Trocar fonte" onClick={() => setSourceOpen(o => !o)}>
+            <Button ref={sourceBtnRef} variant="ghost" size="icon" className="h-9 w-9 text-white/80 hover:text-white hover:bg-white/10" title="Trocar fonte" onClick={() => setSourceOpen(o => !o)}>
               <Layers className="w-5 h-5" />
             </Button>
             {sourceOpen && (
-              <div ref={sourceListRef} className="fixed left-1/2 -translate-x-1/2 top-14 z-30 bg-card border border-border rounded-lg py-1 w-56 max-w-[90vw] shadow-xl">
-                <p className="px-3 py-1 text-[10px] text-muted-foreground">Fontes (troque se estiver em inglês ou não carregar)</p>
-                {available.map(p => (
-                  <button key={p.id} onClick={() => pickSource(p.id)} data-atual={p.id === providerId ? '1' : undefined} className="w-full flex items-center justify-between px-3 py-2 text-sm text-foreground hover:bg-secondary">
-                    {p.name}
-                    {p.id === providerId && <Check className="w-4 h-4 text-primary" />}
-                  </button>
-                ))}
-              </div>
+              <>
+                <div aria-hidden="true" className="fixed inset-0 z-20" onClick={fecharSource} />
+                <div ref={sourceListRef} role="menu" aria-label="Fontes" data-tv-popup className="fixed left-1/2 -translate-x-1/2 top-14 z-30 bg-card border border-border rounded-lg py-1 w-56 max-w-[90vw] shadow-xl">
+                  <p className="px-3 py-1 text-[10px] text-muted-foreground">Fontes (troque se estiver em inglês ou não carregar)</p>
+                  {available.map(p => (
+                    <button key={p.id} type="button" onClick={() => pickSource(p.id)} data-atual={p.id === providerId ? '1' : undefined} className="w-full flex items-center justify-between px-3 py-2 text-sm text-foreground hover:bg-secondary">
+                      {p.name}
+                      {p.id === providerId && <Check className="w-4 h-4 text-primary" />}
+                    </button>
+                  ))}
+                </div>
+              </>
             )}
           </div>
           {onSetWatched && (
@@ -966,19 +1024,19 @@ export default function VideoPlayer(props: VideoPlayerProps) {
           {/* Tela cheia e espelhar saíram da barra (estava cheia demais) e viraram
               um menu ⋮ — as duas ações continuam a um toque de distância. */}
           <div className="relative">
-            <Button variant="ghost" size="icon" className="h-9 w-9 text-white/80 hover:text-white hover:bg-white/10" title="Mais opções" onClick={() => setMoreOpen(o => !o)}>
+            <Button ref={moreBtnRef} variant="ghost" size="icon" className="h-9 w-9 text-white/80 hover:text-white hover:bg-white/10" title="Mais opções" onClick={() => setMoreOpen(o => !o)}>
               <MoreVertical className="w-5 h-5" />
             </Button>
             {moreOpen && (
               <>
-                <button aria-hidden className="fixed inset-0 z-20" onClick={() => setMoreOpen(false)} />
-                <div className="absolute right-0 top-11 z-30 bg-card border border-border rounded-lg py-1 w-52 shadow-xl">
-                  <button onClick={() => { setMoreOpen(false); toggleFullscreen(); }} className="w-full flex items-center gap-2 px-3 py-2 text-sm text-foreground hover:bg-secondary">
+                <div aria-hidden="true" className="fixed inset-0 z-20" onClick={fecharMore} />
+                <div ref={moreListRef} role="menu" aria-label="Mais opções" data-tv-popup className="absolute right-0 top-11 z-30 bg-card border border-border rounded-lg py-1 w-52 shadow-xl">
+                  <button type="button" onClick={() => { fecharMore(); toggleFullscreen(); }} className="w-full flex items-center gap-2 px-3 py-2 text-sm text-foreground hover:bg-secondary">
                     {fullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
                     {fullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
                   </button>
                   {!isTv() && (   // na TV o vídeo já está na tela grande
-                    <button onClick={() => { setMoreOpen(false); tryCast(); }} className="w-full flex items-center gap-2 px-3 py-2 text-sm text-foreground hover:bg-secondary">
+                    <button type="button" onClick={() => { fecharMore(); tryCast(); }} className="w-full flex items-center gap-2 px-3 py-2 text-sm text-foreground hover:bg-secondary">
                       <Tv className="w-4 h-4" /> Espelhar para TV
                     </button>
                   )}
@@ -1114,11 +1172,11 @@ export default function VideoPlayer(props: VideoPlayerProps) {
 
       {/* Lista de vídeos detectados (escolher qual reproduzir). */}
       {pickerOpen && (
-        <div className="absolute inset-0 z-40 bg-black/80 flex items-center justify-center p-4" onClick={() => setPickerOpen(false)}>
-          <div className="bg-card border border-border rounded-xl w-full max-w-md max-h-[70vh] overflow-auto" onClick={e => e.stopPropagation()}>
+        <div className="absolute inset-0 z-40 bg-black/80 flex items-center justify-center p-4" onClick={fecharPicker}>
+          <div ref={pickerDialogRef} role="dialog" aria-modal="true" aria-label="Links do vídeo" data-tv-popup className="bg-card border border-border rounded-xl w-full max-w-md max-h-[70vh] overflow-auto" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between p-3 border-b border-border sticky top-0 bg-card">
               <h3 className="font-semibold text-foreground text-sm">Links do vídeo ({capturedList.length})</h3>
-              <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setPickerOpen(false)}><X className="w-4 h-4" /></Button>
+              <Button variant="ghost" size="icon" className="h-7 w-7" onClick={fecharPicker}><X className="w-4 h-4" /></Button>
             </div>
             <button onClick={goServer} className="w-full flex items-center gap-2 text-left px-3 py-2.5 hover:bg-secondary border-b border-border/40">
               <Server className="w-4 h-4 text-muted-foreground" />

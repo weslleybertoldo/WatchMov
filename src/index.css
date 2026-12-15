@@ -230,6 +230,9 @@ html:not(.tv) .toque:active:not(:disabled) {
 /* TV (W3 do app do Fire TV): sem mouse nem toque, o item focado pelas setas precisa aparecer
    de longe. O cartaz ganha o anel no pôster (MediaCard); o resto, contorno na cor do app.
    scroll-margin: o cabeçalho fixo não cobre o item que acabou de receber o foco. */
+html.tv {
+  scroll-padding-top: 88px;
+}
 html.tv :is(button, a[href], input, select, textarea, [tabindex]) {
   scroll-margin: 88px 24px 48px;
 }
