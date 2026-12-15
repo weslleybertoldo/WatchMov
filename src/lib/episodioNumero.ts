@@ -69,3 +69,19 @@ export function encontrarInfoEpisodio(
   if (minNum > 1) return seasonEps[ep - 1];
   return undefined;
 }
+
+/**
+ * Número do episódio esperado pelos provedores de vídeo (o `episode_number` da TMDB).
+ * Em séries normais (ex.: Breaking Bad, Bleach, DBZ) devolve o próprio `ep` (1..N).
+ * Em animes cuja TMDB usa numeração contínua entre temporadas (ex.: Naruto Shippuden T8 = 152..175,
+ * Naruto Clássico T2 = 53..104, One Piece T2 = 62..77, Hunter x Hunter T2 = 63..136),
+ * devolve o `episode_number` real da TMDB (`163`, `53`, `62`, `63`) para as fontes acharem o episódio certo.
+ */
+export function episodioParaFonte(
+  seasonEps: TmdbEpisodeInfo[],
+  ep: number,
+  absEp: number,
+): number {
+  const info = encontrarInfoEpisodio(seasonEps, ep, absEp);
+  return info && info.number > 0 ? info.number : ep;
+}

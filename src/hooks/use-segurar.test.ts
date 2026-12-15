@@ -57,4 +57,32 @@ describe('useSegurar', () => {
     expect(aoEncerrar).toHaveBeenCalledTimes(2);
     expect(result.current.engolirClique()).toBe(true);
   });
+
+  it('atrasoVisualMs=1000: clique rápido não chama aoIniciar/aoEncerrar; só aparece após 1s e marca aos 3s', () => {
+    const aoSegurar = vi.fn();
+    const aoIniciar = vi.fn();
+    const aoEncerrar = vi.fn();
+    const { result } = renderHook(() =>
+      useSegurar(aoSegurar, { duracaoMs: 3000, atrasoVisualMs: 1000, aoIniciar, aoEncerrar }),
+    );
+
+    // Clique rápido (300ms): nunca chama aoIniciar nem aoEncerrar
+    act(() => { result.current.handlers.onPointerDown(ptr()); });
+    act(() => { vi.advanceTimersByTime(300); });
+    act(() => { result.current.handlers.onPointerUp(); });
+    expect(aoIniciar).not.toHaveBeenCalled();
+    expect(aoEncerrar).not.toHaveBeenCalled();
+    expect(aoSegurar).not.toHaveBeenCalled();
+
+    // Segurar 3s: 999ms ainda sem visual; 1000ms dispara aoIniciar; 3000ms dispara aoSegurar e aoEncerrar
+    act(() => { result.current.handlers.onPointerDown(ptr()); });
+    act(() => { vi.advanceTimersByTime(999); });
+    expect(aoIniciar).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(aoIniciar).toHaveBeenCalledTimes(1);
+    expect(aoSegurar).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(2000); });
+    expect(aoSegurar).toHaveBeenCalledTimes(1);
+    expect(aoEncerrar).toHaveBeenCalledTimes(1);
+  });
 });

@@ -9,6 +9,8 @@ export interface PlayerTarget {
   type: 'movie' | 'tv';
   season?: number;
   episode?: number;
+  /** Número do episódio na TMDB quando a temporada usa numeração contínua (ex.: Naruto T8 E12 → 163). */
+  providerEpisode?: number;
 }
 
 export interface Provider {
@@ -23,7 +25,7 @@ export interface Provider {
 }
 
 const s = (t: PlayerTarget) => t.season ?? 1;
-const e = (t: PlayerTarget) => t.episode ?? 1;
+const e = (t: PlayerTarget) => t.providerEpisode ?? t.episode ?? 1;
 
 // Ordem = numeração das fontes na tela (Fonte 1…6). Nova ordem 17/10/2026 (pedido dele): as que funcionam primeiro e
 // as que bloqueiam no fim — 1 EmbedMovies, 2 EmbedPlay, 3 FS/HD, 4 SuperFlix, 5 WarezCDN (antes: 6, 1, 5, 2, 4).

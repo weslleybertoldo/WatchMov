@@ -354,4 +354,23 @@ describe('episodioDaPagina / proteção contra fallback pro T1E1 (22/11/2026)', 
     expect(r.links[0].referer).toBeUndefined();
     expect(r.links[0].headers).toBeUndefined();
   });
+
+  it('anime com numeração contínua (Naruto T8/163): quando 8/163 vem vazio, tenta 1/163 e aceita só se vier T1E163 real', async () => {
+    rotas = p => {
+      if (p.url === 'https://megaembed.com/embed/31910/8/163') return { status: 200, data: pagEp(8, 163, []) };
+      if (p.url === 'https://megaembed.com/embed/31910/1/163') return { status: 200, data: pagEp(1, 163) };
+      return { status: 200, data: MASTER(1280, 720) };
+    };
+    const r = await resolverMegaEmbed({ tmdbId: 31910, type: 'tv', season: 8, episode: 163, episodioAbsoluto: 163 });
+    expect(r.tipo).toBe('achou');
+
+    // Mas se 1/62 redirecionar pra T1E1 (ex.: One Piece sem ep 62), continua rejeitando
+    rotas = p => {
+      if (p.url === 'https://megaembed.com/embed/37854/2/62') return { status: 200, data: pagEp(2, 62, []) };
+      if (p.url === 'https://megaembed.com/embed/37854/1/62') return { status: 200, data: pagEp(1, 1) };
+      return { status: 200, data: MASTER(1280, 720) };
+    };
+    const r2 = await resolverMegaEmbed({ tmdbId: 37854, type: 'tv', season: 2, episode: 62, episodioAbsoluto: 62 });
+    expect(r2.tipo).toBe('nao-tem');
+  });
 });

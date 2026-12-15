@@ -10,6 +10,8 @@ const TOLERANCIA_PX = 10;
 export interface OpcoesSegurar {
   /** Tempo em ms para considerar "segurar" (padrão 500 ms nos cartazes; 3000 ms nos episódios). */
   duracaoMs?: number;
+  /** Espera em ms antes de chamar `aoIniciar` (ex.: 1000 ms nos episódios, pra clique rápido não mostrar barra). */
+  atrasoVisualMs?: number;
   aoIniciar?: () => void;
   aoEncerrar?: () => void;
 }
@@ -33,13 +35,16 @@ function criarSegurar(
   opcoes: { current: OpcoesSegurar | undefined },
 ): Segurar & { cancelar: () => void } {
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let timerVisual: ReturnType<typeof setTimeout> | null = null;
   let inicio: { x: number; y: number } | null = null;
   let segurou = false;
   let ativo = false;
 
   const cancelar = () => {
     if (timer) clearTimeout(timer);
+    if (timerVisual) clearTimeout(timerVisual);
     timer = null;
+    timerVisual = null;
     inicio = null;
     if (ativo) {
       ativo = false;
@@ -60,9 +65,19 @@ function criarSegurar(
         if (e.button != null && e.button !== 0) return;   // botão direito: quem abre é o contextmenu
         inicio = { x: e.clientX ?? 0, y: e.clientY ?? 0 };
         if (timer) clearTimeout(timer);
+        if (timerVisual) clearTimeout(timerVisual);
         const ms = opcoes.current?.duracaoMs ?? SEGURAR_TOQUE_MS;
-        ativo = true;
-        opcoes.current?.aoIniciar?.();
+        const atraso = opcoes.current?.atrasoVisualMs ?? 0;
+        if (atraso > 0 && atraso < ms) {
+          timerVisual = setTimeout(() => {
+            timerVisual = null;
+            ativo = true;
+            opcoes.current?.aoIniciar?.();
+          }, atraso);
+        } else {
+          ativo = true;
+          opcoes.current?.aoIniciar?.();
+        }
         timer = setTimeout(disparar, ms);
       },
       onPointerMove: (e) => {

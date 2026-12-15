@@ -60,6 +60,8 @@ interface VideoPlayerProps {
   type: 'movie' | 'tv';
   season?: number;
   episode?: number;
+  /** Número real na TMDB para os provedores quando a temporada tem numeração contínua (ex.: Naruto T8 E12 → 163). */
+  providerEpisode?: number;
   title?: string;
   posterUrl?: string;
   resumeAt?: number;          // segundos (só VidAPI usa)
@@ -82,7 +84,7 @@ interface VideoPlayerProps {
 }
 
 export default function VideoPlayer(props: VideoPlayerProps) {
-  const { open, onClose, tmdbId, imdbId, type, season, episode, title, posterUrl, resumeAt, onProgress, onPosicao, onCompleted, watched, onSetWatched, onSetWatchedFor, onNext, episodios } = props;
+  const { open, onClose, tmdbId, imdbId, type, season, episode, providerEpisode, title, posterUrl, resumeAt, onProgress, onPosicao, onCompleted, watched, onSetWatched, onSetWatchedFor, onNext, episodios } = props;
   // Por ref: o listener do progresso é registrado UMA vez por episódio (re-registrar a cada render perdia eventos).
   const onPosicaoRef = useRef(onPosicao);
   onPosicaoRef.current = onPosicao;
@@ -187,7 +189,7 @@ export default function VideoPlayer(props: VideoPlayerProps) {
     };
   }, [open]);
 
-  const target: PlayerTarget = { tmdbId, imdbId, type, season, episode };
+  const target: PlayerTarget = { tmdbId, imdbId, type, season, episode, providerEpisode };
 
   // Chave de download deste título/episódio (m:tmdbId / e:tmdbId:s:e). Se baixado,
   // o player nativo toca do cache (offline). O download é da MASTER escolhida.
@@ -516,11 +518,13 @@ export default function VideoPlayer(props: VideoPlayerProps) {
     let vivo = true;
     let prazo = 0;
     const sinal = { cancelado: false };
+    const epFonte = providerEpisode ?? episode;
+    const epAbsoluto = providerEpisode && providerEpisode !== episode ? providerEpisode : undefined;
     const viaHttp: ((s: { cancelado: boolean }) => Promise<ResultadoHttp>) | null =
-      providerId === 'fshd' && type === 'tv' && imdbId && season != null && episode != null
-        ? s => resolverSerieFshd({ imdbId, season, episode }, s).then((r): ResultadoHttp => (r.tipo === 'achou' ? { tipo: 'achou', links: [r.link] } : r))
+      providerId === 'fshd' && type === 'tv' && imdbId && season != null && epFonte != null
+        ? s => resolverSerieFshd({ imdbId, season, episode: epFonte }, s).then((r): ResultadoHttp => (r.tipo === 'achou' ? { tipo: 'achou', links: [r.link] } : r))
         : providerId === 'megaembed' && tmdbId
-          ? s => resolverMegaEmbed({ tmdbId, type, season, episode }, s)
+          ? s => resolverMegaEmbed({ tmdbId, type, season, episode: epFonte, episodioAbsoluto: epAbsoluto }, s)
           : null;
     if (viaHttp) {
       const cair = (motivo: string) => {
