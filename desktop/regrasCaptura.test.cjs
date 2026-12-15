@@ -6,6 +6,8 @@ const r = require('./out/regrasCaptura.js');
 
 test('bloqueio: aposta, anúncio e rastreador nunca são o vídeo; a janela escondida nem carrega os que quebram a página', () => {
   assert.equal(r.bloqueado('https://ads.doubleclick.net/x.mp4'), true);
+  assert.equal(r.bloqueado('https://s2.agl004.fun/vast/xml'), true);
+  assert.equal(r.derrubar('https://s2.agl004.fun/vast/xml'), true);
   assert.equal(r.bloqueado('https://cdn.exemplo.com/v/master.m3u8'), false);
   assert.equal(r.derrubar('https://cdn.jsdelivr.net/npm/disable-devtool@1'), true);
   assert.equal(r.derrubar('https://www.googletagmanager.com/gtag/js'), true);
@@ -17,6 +19,7 @@ test('não é conteúdo: pré-roll, pedaço cifrado do Abyss e trailer do YouTub
   assert.equal(r.naoEConteudo('https://c.bannerflow.net/v.mp4'), true);
   assert.equal(r.naoEConteudo('https://x.abyss.to/sora/123/abc'), true);
   assert.equal(r.naoEConteudo('https://storage.googleapis.com/mediastorage/1797271828957/y5vwzfftxn/4454374723.mp4'), true);
+  assert.equal(r.naoEConteudo('https://cdn21.b5c1d2e8c9982e3b965a27ac72ru7284cc.com/content/stream/agl/mb_br_1920x1080_ne.mp4'), true);
   assert.equal(r.naoEConteudo('https://rr1.googlevideo.com/videoplayback?source=youtube&id=1'), true);
   assert.equal(r.naoEConteudo('https://rr1.googlevideo.com/videoplayback?source=blogger&id=1'), false);
 });

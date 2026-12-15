@@ -33,9 +33,11 @@ export const ABYS_FALLBACK_MS = 30000;
 export const RESOLVER_OPT_MS = 30000;   // v4.57: tempo por opcao (Fonte 6 playerflix: Blogger->VIP Player->...) antes de tentar a proxima
 export const PROXY_PORT = 8099;   // ProxyServer.PORT
 export const ABYS_PROVIDER = 'embedplayapi';   // Fonte 1: "Mostrar Opções" → Opção 1 (ABYS) / Opção 2 (BYSE)
-// Fontes cujo servidor principal é o player Abyss (motor /abyss/ + pump): a Fonte 5 (FS/HD) abre o Abyss em
-// abyssplayer.com depois de "Dublado" + servidor (25/09/2026) — antes ficava 45 s "procurando" sem clicar nada.
-export const ABYS_PROVIDERS = [ABYS_PROVIDER, 'fshd'];
+// Fontes cujo servidor principal ou uma das opções abre o player Abyss (motor /abyss/ + pump):
+// - Fonte 2 (embedplayapi): Opção ABYS;
+// - Fonte 3 (fshd): servidor Abyss (25/09/2026);
+// - Fonte 1 (embedmovies): opção "Embed Play" (embedplayabyss.top → player.abyssplayer.com, 14/12/2026).
+export const ABYS_PROVIDERS = [ABYS_PROVIDER, 'fshd', 'embedmovies'];
 export const usesAbys = (providerId?: string) => !!providerId && ABYS_PROVIDERS.includes(providerId);
 // 19/10/2026: a Fonte 4 (Pomfy) passa por 3 páginas (título → servidor → Byse) sem lista de opções, então o cronômetro
 // por opção não estica o prazo — no emulador o vídeo saiu aos ~44 s → mesmo orçamento do ABYS.
@@ -139,7 +141,7 @@ export function buildInjectScript(steps: string[] = CLICK_STEPS, extra = ''): st
 // `WMOPT|dead|k=K|reason=not-found` (a UPNS disse que o vídeo foi apagado → o nativo pula na hora).
 export function buildOptionCycleScript(steps: string[] = CLICK_STEPS): string {
   const list = JSON.stringify(steps);
-  return '(function(){try{if(/cloudflare\\.com$/i.test(location.hostname)||window.__wmInj)return;window.__wmInj=1;var K=__OPT_K__;var STEPS=' + list + ';var done={};var reported=false;'
+  return '(function(){try{if(/cloudflare\\.com$/i.test(location.hostname)||window.__wmInj)return;window.__wmInj=1;var K=__OPT_K__;window.__wmOptK=K;var STEPS=' + list + ';var done={};var reported=false;'
     // 20/10/2026 (emulador): na página do FS/HD o console.log da página principal não chega ao app (some antes do
     // onConsoleMessage — testado com log manual), só o de iframes. Os recados WMOPT vão por um iframe em branco
     // criado na hora (mesma origem); se não der (ou na verificação Turnstile, onde iframe extra quebra postMessage), pelo console da própria página.
@@ -170,7 +172,7 @@ export function buildOptionCycleScript(steps: string[] = CLICK_STEPS): string {
     + "if(c>1){var a=os[i].getAttribute('data-audio');if(a)nm[i]=(nm[i]+' '+a).slice(0,40);}}return nm;};"
     // (A) playerflix (Fonte 1): formato antigo `#optionList .option` (fallback) + layout novo de 20/11/2026
     // (sem #optionList: a página lê /inc/Ajax.php e carrega a opção no #playerFrame). Só entram opções DUBLADAS (pt*).
-    + "var pfOpts=null,pfOut=0,pfSet=0,pfPrio=['blogger','mp4','m3u8','embedplayer','watchplay'];"
+    + "var pfOpts=null,pfOut=0,pfSet=0,pfPrio=['blogger','mp4','m3u8','embedplayer','watchplay','embedplay'];"
     + "var pfApply=function(){if(!pfOpts||!pfOpts.length)return;var ki=K-1;if(ki<0)ki=0;if(ki>=pfOpts.length)ki=pfOpts.length-1;"
     + "var op=pfOpts[ki],pf=document.getElementById('playerFrame');if(!pf)return;"
     + "if(op.embed.indexOf('superflixapi.')>=0){if(pf.src&&pf.src!=='about:blank')pf.src='about:blank';return;}"
@@ -182,10 +184,11 @@ export function buildOptionCycleScript(steps: string[] = CLICK_STEPS): string {
     + "all.sort(function(a,b){return a.p-b.p||a.i-b.i;});var os=[],out=0;for(var j=0;j<all.length;j++){if(!all[j].lang||all[j].lang.indexOf('pt')===0)os.push(all[j]);else out++;}"
     + "pfOpts=os;pfOut=out;setTimeout(function(){tick();pfApply();},60);}catch(_){}}).catch(function(){})}catch(_){}}).catch(function(){})}catch(_){}return r}}catch(_){}}"
     + "var findPF=function(){var ol=document.querySelectorAll('#optionList .option');if(!ol.length)return null;var os=[],out=0;for(var oi=0;oi<ol.length;oi++){var au=(ol[oi].getAttribute('data-audio')||'').toLowerCase();if(!au||au.indexOf('pt')===0)os.push(ol[oi]);else out++;}return {os:os,out:out,kind:'pf'};};"
-    // (B) embedplay.one (Fonte 1, v4.64): grupo .players_select_items[data-target] do audio "Dublado" (.select_language); itens .player_select_item
+    // (B) embedplay.one / embedplay.vip (Fonte 2, v4.64): grupo .players_select_items[data-target] do audio "Dublado"
+    // (.select_language); itens .player_select_item. Itens `data-vidsrc="1"` / "Legendado (EUA)" nunca entram no ciclo dublado (14/12/2026).
     + "var findEP=function(){var langs=document.querySelectorAll('.select_language'),all=document.querySelectorAll('.player_select_item');if(!langs.length&&!all.length)return null;"
     + "var dub=null;for(var li=0;li<langs.length;li++){if((langs[li].textContent||'').toLowerCase().indexOf('dublado')>=0)dub=langs[li];}var tg=dub?dub.getAttribute('data-target'):null;"
-    + "var os=[],out=0;for(var ai=0;ai<all.length;ai++){var g=all[ai].closest?all[ai].closest('.players_select_items'):null;var gt=g?g.getAttribute('data-target'):null;if(tg===null||gt===null||gt===tg)os.push(all[ai]);else out++;}"
+    + "var os=[],out=0;for(var ai=0;ai<all.length;ai++){var g=all[ai].closest?all[ai].closest('.players_select_items'):null;var gt=g?g.getAttribute('data-target'):null;var vidsrc=all[ai].getAttribute('data-vidsrc')==='1'||/\\blegendad/i.test(all[ai].textContent||'');if(!vidsrc&&(tg===null||gt===null||gt===tg))os.push(all[ai]);else out++;}"
     + "if(dub&&String(dub.className).indexOf('active')<0&&!done['__dub__']){done['__dub__']=1;fire(dub);}return {os:os,out:out,kind:'ep'};};"
     // (C) FS/HD (Fonte 5, 25/09/2026): áudio em .audio-selector (Legendado/Dublado) e servidores em .server-selector
     // (Abyss/Streamwish). Escolhe "Dublado" e cicla os servidores visíveis; sem Dublado = só legendado → filtrado.
@@ -198,6 +201,10 @@ export function buildOptionCycleScript(steps: string[] = CLICK_STEPS): string {
     + "if(!dub){if(!done['__fsleg__']&&aud.length&&isFS()&&document.readyState==='complete'){done['__fsleg__']=1;try{say('WMOPT|none|reason=f3-so-legendado|host='+location.hostname)}catch(_){}}return {os:[],out:srv.length||1,kind:'fs'};}"
     + "if(String(dub.className).indexOf('active')<0){var nd=done['__fsdub__']||0;if(nd<" + FSDUB_TENTATIVAS + "&&Date.now()-(lastAt['__fsdub__']||0)>=" + FSDUB_INTERVALO_MS + "){done['__fsdub__']=nd+1;lastAt['__fsdub__']=Date.now();fire(dub);}return {os:[],out:0,kind:'fs'};}"
     + "var os=[];for(var j=0;j<srv.length;j++){var g=srv[j].closest?srv[j].closest('.player-options-servers'):null;if(!g||String(g.className).indexOf('hidden')<0)os.push(srv[j]);}return {os:os,out:0,kind:'fs'};};"
+    // (D) Pomfy (Fonte 4, 14/12/2026): modal "Escolha o servidor" com Servidor 1 (Byse) e Servidor 2 (Flyfile).
+    // Só entram botões visíveis e disponíveis (sem disabled / "Em breve" / "Em processamento").
+    + "var findPomfy=function(){var btns=document.querySelectorAll('button');var os=[],allS=0;for(var i=0;i<btns.length;i++){var b=btns[i];if(!vis(b))continue;var t=(b.textContent||'').trim();if(!/servidor\\s+\\d+/i.test(t)||!/dispon[ií]vel|em\\s+breve|em\\s+processamento/i.test(t))continue;allS++;if(!b.disabled&&!/em\\s+breve|em\\s+processamento/i.test(t))os.push(b);}return allS?{os:os,out:0,kind:'pomfy'}:null;};"
+    + "var pomfyName=function(b){var m=/servidor\\s+\\d+/i.exec(b.textContent||'');return m?m[0]:norm(b.textContent);};"
     // nome curto da opcao da embedplay.one: "Opção 1 (ABYS)" → "ABYS"
     + "var epName=function(o){var n=o.querySelector('.player_select_name');var t=norm((n||o).textContent);var a=t.indexOf('('),b=t.indexOf(')');return (a>=0&&b>a)?t.slice(a+1,b).slice(0,40):t;};"
     + 'var tick=function(){try{upns();fsBounce();'
@@ -207,7 +214,7 @@ export function buildOptionCycleScript(steps: string[] = CLICK_STEPS): string {
     + "if(done['__pp__']&&!done['__dead__']&&document.body){var bt=document.body.innerText||document.body.textContent||'';for(var di=0;di<DEAD.length;di++){if(bt.indexOf(DEAD[di])>=0){done['__dead__']=1;try{say('WMOPT|dead|k='+K+'|reason=not-found')}catch(_){}break;}}}"
     // 22/11/2026: embedplayer2.xyz (VIP Player da Fonte 1) responde "Error / Video not found." sem player — pula na hora
     + "if(!done['__dead__']&&document.readyState==='complete'&&/embedplayer/i.test(location.hostname||'')&&document.body&&/video not found/i.test(document.body.innerText||document.body.textContent||'')){done['__dead__']=1;try{say('WMOPT|dead|k='+K+'|reason=not-found')}catch(_){}}"
-    + "var f=findPF()||findEP()||findFS();"
+    + "var f=findPF()||findEP()||findFS()||findPomfy();"
     + "if(!f&&pfOpts!==null){if(!pfOpts.length){if(pfOut&&!reported){reported=true;try{say('WMOPT|filtered|nao-dublado='+pfOut+'|restou=0')}catch(_){}}return;}"
     + "var pnm=[];for(var pi=0;pi<pfOpts.length;pi++)pnm.push(pfOpts[pi].label);"
     + "if(!reported){reported=true;try{say('WMOPT|n='+pfOpts.length+'|names='+pnm.join('»'));if(pfOut)say('WMOPT|filtered|nao-dublado='+pfOut+'|restou='+pfOpts.length)}catch(_){}}"
@@ -221,7 +228,7 @@ export function buildOptionCycleScript(steps: string[] = CLICK_STEPS): string {
     // embedplay.one esconde a lista atras de "Mostrar Opções" (.changeOptions) — revela uma vez
     + "if(f&&f.kind==='ep'){var co=document.querySelector('.changeOptions');if(co&&!done['__show__']&&vis(co)&&String(co.className).indexOf('hidden')<0){done['__show__']=1;fire(co);}}"
     + "if(f&&!os.length&&out&&!reported){reported=true;try{say('WMOPT|filtered|nao-dublado='+out+'|restou=0')}catch(_){}}"
-    + "if(os.length){var nm=f.kind==='ep'?os.map(epName):names(os);if(!reported){reported=true;try{say('WMOPT|n='+os.length+'|names='+nm.join('»'));if(out)say('WMOPT|filtered|nao-dublado='+out+'|restou='+os.length)}catch(_){}}"
+    + "if(os.length){var nm=f.kind==='ep'?os.map(epName):(f.kind==='pomfy'?os.map(pomfyName):names(os));if(!reported){reported=true;try{say('WMOPT|n='+os.length+'|names='+nm.join('»'));if(out)say('WMOPT|filtered|nao-dublado='+out+'|restou='+os.length)}catch(_){}}"
     + "var ki=K-1;if(ki<0)ki=0;if(ki>=os.length)ki=os.length-1;"
     + "if(!done['__opt__']){done['__opt__']=1;var emb=os[ki].getAttribute('data-embed')||'';"
     + "if(emb.indexOf('superflixapi.')>=0){try{say('WMOPT|skip|k='+K+'|name='+nm[ki]+'|reason=turnstile')}catch(_){}return;}"
@@ -573,7 +580,8 @@ export async function startResolver(o: { url: string; referer?: string; provider
     // v4.64: Fonte 1 também roda o ciclo de opções (lista REAL da embedplay.one) + o pump do ABYS; o antigo par
     // "script principal Opção 1 / alternativo Opção 2" (fallbackMs) saiu — quem avança agora é o cronômetro por opção.
     injectScript: buildOptionCycleScript(o.providerId === ABYS_PROVIDER ? CLICK_STEPS_F1 : clickStepsFor(o.providerId))
-      + (abys ? buildAbyssScript(sid) : (bloggerNaBusca(o.providerId) ? buildBloggerScript() : ''))
+      + (abys ? buildAbyssScript(sid) : '')
+      + (bloggerNaBusca(o.providerId) ? buildBloggerScript() : '')
       + buildSemTituloScript(),
     injectScriptAlt: '',
     abyssSid: sid, key: o.key ?? '', fallbackMs: 0,

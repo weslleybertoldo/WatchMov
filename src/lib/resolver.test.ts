@@ -15,11 +15,11 @@ describe('resolver oculto (regras puras)', () => {
     expect(inj).toContain('text:Opção 1'); expect(inj).not.toContain('text:Opção 2'); expect(inj.endsWith(s)).toBe(true);
     expect(buildInjectScript(CLICK_STEPS_BYSE)).toContain('text:Opção 2');
     expect(buildInjectScript(CLICK_STEPS_BYSE)).not.toContain('WMABYS');
-    expect(budgetFor('embedplayapi')).toBe(90000); expect(budgetFor('embedmovies')).toBe(45000);
+    expect(budgetFor('embedplayapi')).toBe(90000); expect(budgetFor('embedmovies')).toBe(90000); expect(budgetFor('megaembed')).toBe(45000);
   });
 
   it('Fonte 3 (FS/HD): escolhe "Dublado", clica o 1º servidor e roda no motor Abyss (abyssplayer.com)', () => {
-    expect(usesAbys('fshd')).toBe(true); expect(usesAbys('embedplayapi')).toBe(true); expect(usesAbys('embedmovies')).toBe(false);
+    expect(usesAbys('fshd')).toBe(true); expect(usesAbys('embedplayapi')).toBe(true); expect(usesAbys('embedmovies')).toBe(true); expect(usesAbys('megaembed')).toBe(false);
     expect(budgetFor('fshd')).toBe(budgetFor('embedplayapi'));
     expect(buildAbyssScript('x')).toContain('abyssplayer');
     document.body.innerHTML = `<div class="player-options-audios">
@@ -1180,5 +1180,53 @@ describe('Fonte 1 — novo layout playerflix.ink e embedplayer morto (22/11/2026
       document.body.innerHTML = '';
     }
     expect(logs).toContain('WMOPT|dead|k=1|reason=not-found');
+  });
+
+  it('Fonte 2 (embedplay.vip): filtra Legendado (EUA) [data-vidsrc="1"] do ciclo dublado em séries', () => {
+    const logs: string[] = [];
+    const clicados: string[] = [];
+    const origLog = console.log;
+    console.log = (...a: unknown[]) => { logs.push(String(a[0])); };
+    const w = window as unknown as Record<string, unknown>;
+    const prevInj = w.__wmInj;
+    w.__wmInj = undefined;
+    document.body.innerHTML = `<div class="players_select_items visible">
+      <div class="player_select_item" data-id="1"><div class="player_select_name">Opção 1 (ABYS)</div></div>
+      <div class="player_select_item" data-id="2"><div class="player_select_name">Opção 2 (BYSE)</div></div>
+      <div class="player_select_item" data-vidsrc="1" data-url="https://vidsrc.sh/embed/tv"><div class="player_select_name">Legendado (EUA)</div></div>
+    </div>`;
+    document.querySelectorAll('.player_select_item').forEach(el => {
+      el.addEventListener('click', () => clicados.push((el.textContent || '').trim()));
+    });
+    vi.useFakeTimers();
+    try {
+      new Function(buildOptionCycleScript(CLICK_STEPS_F1).replace(/__OPT_K__/g, '1'))();
+      vi.advanceTimersByTime(700);
+    } finally {
+      vi.useRealTimers();
+      console.log = origLog;
+      w.__wmInj = prevInj;
+      document.body.innerHTML = '';
+    }
+    expect(logs).toContain('WMOPT|n=2|names=BYSE»ABYS');
+    expect(logs).toContain('WMOPT|filtered|nao-dublado=1|restou=2');
+    expect(clicados).toEqual(['Opção 2 (BYSE)']);
+  });
+
+  it('buildOptionCycleScript grava window.__wmOptK para o hook de múltiplas opções das Fontes 5 e 6', () => {
+    const w = window as unknown as Record<string, unknown>;
+    const prevInj = w.__wmInj;
+    const prevK = w.__wmOptK;
+    w.__wmInj = undefined;
+    w.__wmOptK = undefined;
+    vi.useFakeTimers();
+    try {
+      new Function(buildOptionCycleScript().replace(/__OPT_K__/g, '2'))();
+      expect(w.__wmOptK).toBe(2);
+    } finally {
+      vi.useRealTimers();
+      w.__wmInj = prevInj;
+      w.__wmOptK = prevK;
+    }
   });
 });
