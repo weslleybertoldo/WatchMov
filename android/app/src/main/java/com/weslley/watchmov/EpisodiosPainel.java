@@ -221,7 +221,7 @@ final class EpisodiosPainel {
         img.setScaleType(ImageView.ScaleType.CENTER_CROP);
         quadro.addView(img, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        TextView num = etiqueta(String.valueOf(e.numero), 13, "#99000000", 4);
+        TextView num = etiqueta(e.rotulo(), 13, "#99000000", 4);
         num.setPadding(dp(7), dp(1), dp(7), dp(1));
         quadro.addView(num, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
@@ -262,7 +262,7 @@ final class EpisodiosPainel {
         c.addView(quadro, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(larguraImg * 9 / 16)));
 
         TextView nome = new TextView(act);
-        nome.setText(e.nome != null ? e.nome : "Episódio " + e.numero);
+        nome.setText(e.nome != null ? e.nome : "Episódio " + e.rotulo());
         nome.setTextSize(12.5f);
         nome.setTypeface(Typeface.DEFAULT_BOLD);
         nome.setLines(2);

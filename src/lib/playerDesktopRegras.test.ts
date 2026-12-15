@@ -229,6 +229,17 @@ describe('painel de episódios', () => {
     expect(episodiosDaTemporada(null, 2).map((e) => e.nome)).toEqual(['Episódio 1', 'Episódio 2']);
   });
 
+  it('lista da temporada com numeração absoluta da TMDB (ex.: Naruto T8 152..175) mantém 24 eps com abs e capas', () => {
+    const l = episodiosDaTemporada({ episodes: [
+      { episode_number: 152, name: 'Notícias Sombrias', still_path: '/n1.jpg', air_date: '2010-03-25', runtime: 23 },
+      { episode_number: 153, name: 'Seguindo a Sombra do Mestre', still_path: '/n2.jpg', air_date: '2010-03-25', runtime: 23 },
+    ] }, 2, 151);
+    expect(l).toEqual([
+      { n: 1, abs: 152, nome: 'Notícias Sombrias', imagem: 'https://image.tmdb.org/t/p/w300/n1.jpg', data: '2010-03-25', minutos: 23 },
+      { n: 2, abs: 153, nome: 'Seguindo a Sombra do Mestre', imagem: 'https://image.tmdb.org/t/p/w300/n2.jpg', data: '2010-03-25', minutos: 23 },
+    ]);
+  });
+
   it('"Estreia" só pra episódio que ainda não saiu', () => {
     const hoje = new Date(2026, 10, 8, 23, 0);
     expect(estreiaDoEpisodio('2026-11-21', hoje)).toBe('Estreia 21/11');

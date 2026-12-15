@@ -4,8 +4,20 @@ import { WatchItem, Season, ProgressoRemoto } from '@/types/watch';
 import { generateId } from '@/store/useWatchStore';
 import { formatRating, upcomingLabel } from '@/lib/formatters';
 import { ESTILO_CLASSIFICACAO } from '@/lib/classificacao';
-import { pageCount, pageEpisodes, pageLabel, pageOfEpisode, defaultPage, loadEpisodePage, saveEpisodePage, seasonDone, loadSeason, saveSeason } from '@/lib/episodePages';
+import { pageCount, pageEpisodes, pageOfEpisode, defaultPage, loadEpisodePage, saveEpisodePage, seasonDone, loadSeason, saveSeason } from '@/lib/episodePages';
+import { rotuloEpisodio, rotuloAbaEpisodios, numeroAbsoluto, encontrarInfoEpisodio } from '@/lib/episodioNumero';
+import { useSegurar } from '@/hooks/use-segurar';
 import { Button } from '@/components/ui/button';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import VideoPlayer from '@/components/VideoPlayer';
 import { useAndroidBackButton } from '@/hooks/use-android-back';
 import { ArrowLeft, Play, Check, CheckCheck, Eye, Star, Loader2, DownloadCloud, AlertCircle, Bell, BellOff, Bookmark, ChevronLeft, ChevronRight, CalendarClock, Cast, Folder } from 'lucide-react';
@@ -36,7 +48,137 @@ interface StoreLike {
   updateItem: (id: string, updates: Partial<WatchItem>) => void;
   incrementEpisode: (itemId: string, seasonId: string) => void;
   setEpisodeWatched: (itemId: string, seasonNumber: number, episode: number, watched: boolean) => void;
+  setSeasonWatched?: (itemId: string, seasonNumber: number, watched: boolean) => void;
+  setSeriesWatched?: (itemId: string, watched: boolean) => void;
   salvarProgresso: (itemId: string, p: ProgressoRemoto, final?: boolean) => void;
+}
+
+const SEGURAR_EP_MS = 3000;
+
+interface EpCardProps {
+  ep: number;
+  label: string;
+  seen: boolean;
+  still?: string;
+  emBreve: boolean;
+  novo: boolean;
+  espelhado: boolean;
+  air?: string;
+  runtime: number;
+  prog: { watched: boolean; percent: number } | null;
+  downloaded: boolean;
+  dlItem?: DownloadItem;
+  onPlay: () => void;
+  onToggleWatched: () => void;
+}
+
+// Card de episódio: toque/clique curto abre o player; segurar por 3s (dedo, mouse ou OK da TV)
+// alterna entre assistido e não assistido sem abrir o vídeo.
+function EpCard({
+  ep, label, seen, still, emBreve, novo, espelhado, air, runtime, prog, downloaded, dlItem, onPlay, onToggleWatched,
+}: EpCardProps) {
+  const [segurando, setSegurando] = useState(false);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const toggleRef = useRef(onToggleWatched);
+  toggleRef.current = onToggleWatched;
+
+  const segurar = useSegurar(() => toggleRef.current(), {
+    duracaoMs: SEGURAR_EP_MS,
+    aoIniciar: () => setSegurando(true),
+    aoEncerrar: () => setSegurando(false),
+  });
+
+  useEffect(() => {
+    const el = btnRef.current;
+    if (!el) return;
+    const onInicio = () => setSegurando(true);
+    const onFim = () => setSegurando(false);
+    const onTvSegurar = () => {
+      setSegurando(false);
+      toggleRef.current();
+    };
+    el.addEventListener('tv-segurar-inicio', onInicio);
+    el.addEventListener('tv-segurar-fim', onFim);
+    el.addEventListener('tv-segurar', onTvSegurar);
+    return () => {
+      el.removeEventListener('tv-segurar-inicio', onInicio);
+      el.removeEventListener('tv-segurar-fim', onFim);
+      el.removeEventListener('tv-segurar', onTvSegurar);
+    };
+  }, []);
+
+  return (
+    <button
+      ref={btnRef}
+      type="button"
+      data-tv-hold={SEGURAR_EP_MS}
+      data-ep={ep}
+      data-ep-label={label}
+      data-ep-watched={seen ? '1' : '0'}
+      data-holding={segurando ? '1' : undefined}
+      {...segurar.handlers}
+      onClick={() => {
+        if (segurar.engolirClique()) return;
+        onPlay();
+      }}
+      className={`relative aspect-video overflow-hidden rounded-lg flex items-center justify-center text-sm font-medium border transition select-none ${
+        segurando
+          ? 'border-primary ring-2 ring-primary/80 scale-[0.98]'
+          : seen
+            ? 'border-primary/40 bg-primary/10 text-primary'
+            : 'border-border bg-muted/50 hover:border-primary text-foreground'
+      }`}
+    >
+      {still && (
+        <img src={still} alt={`Episódio ${label}`} loading="lazy" draggable={false}
+          className={`absolute inset-0 w-full h-full object-cover ${emBreve ? 'opacity-40' : seen ? 'opacity-35 grayscale' : 'opacity-70'}`} />
+      )}
+      <span className={`relative z-10 ${still ? 'px-1.5 rounded bg-black/60 text-white' : ''}`}>{label}</span>
+      {segurando && (
+        <span className="absolute top-1 left-1 z-20 rounded bg-primary px-1.5 py-0.5 text-[9px] font-semibold leading-none text-primary-foreground shadow">
+          {seen ? 'Removendo…' : 'Marcando…'}
+        </span>
+      )}
+      {espelhado && (
+        <span className="absolute top-0 inset-x-0 text-[8px] font-semibold py-0.5 rounded-t bg-primary text-primary-foreground">Espelhado</span>
+      )}
+      {/* Ainda não saiu: "Em breve 12/09" (data da TMDB). */}
+      {emBreve && (
+        <span className="absolute bottom-0 inset-x-0 z-10 flex items-center justify-center gap-1 text-[9px] font-semibold py-0.5 rounded-b bg-black/75 text-white/90">
+          <CalendarClock className="w-2.5 h-2.5 shrink-0" /> {upcomingLabel(air)}
+        </span>
+      )}
+      {novo && (
+        <span className="absolute bottom-0 inset-x-0 text-[8px] font-semibold py-0.5 rounded-b bg-primary text-primary-foreground">Novo</span>
+      )}
+      {/* Assistido: badge com fundo — o check "chapado" sumia em cima da imagem do episódio. */}
+      {seen && (
+        <span className="absolute top-1 right-1 z-10 w-5 h-5 rounded-full bg-green-500 flex items-center justify-center shadow">
+          <Check className="w-3.5 h-3.5 text-white" />
+        </span>
+      )}
+      {/* Barra de progresso (sem tempo), como na aba Download. */}
+      {!segurando && prog && !prog.watched && prog.percent > 0 && (
+        <span className="absolute bottom-0 inset-x-0 z-10 h-1 bg-white/25">
+          <span className="block h-full bg-primary" style={{ width: `${prog.percent}%` }} />
+        </span>
+      )}
+      {/* Barra animada de 3s enquanto segura pra marcar/desmarcar o episódio. */}
+      {segurando && (
+        <span className="absolute bottom-0 inset-x-0 z-20 h-1.5 bg-black/55" data-hold-bar>
+          <span className={`block h-full w-full animate-ep-hold ${seen ? 'bg-amber-400' : 'bg-green-400'}`} />
+        </span>
+      )}
+      {/* Duração DESTE episódio (varia dentro da temporada) — canto inferior esquerdo, acima da barra de progresso e
+          longe do ícone de download, que fica na direita. */}
+      {!emBreve && runtime > 0 && (
+        <span className="absolute bottom-1.5 left-1 z-10 rounded bg-black/70 px-1 py-0.5 text-[9px] leading-none text-white/90">
+          {runtime}min
+        </span>
+      )}
+      <EpDownloadBadge downloaded={downloaded} item={dlItem} />
+    </button>
+  );
 }
 
 // Anel de progresso do download (amarelo), no card do episódio. Sem % conhecido — fila — gira devagar.
@@ -127,6 +269,7 @@ export default function MediaDetail({ media, store, onBack, onOpen, onOpenCollec
   };
   const notifyOn = useNotify(media.tmdbId);
   const [sendOpen, setSendOpen] = useState(false);     // escolher a TV que abre este título
+  const [confirmSerieOpen, setConfirmSerieOpen] = useState(false); // confirmação pra marcar/desmarcar a série inteira
   // Datas de exibição da temporada aberta → tags "Em breve"/"Novo" por episódio.
   const [seasonEps, setSeasonEps] = useState<TmdbEpisodeInfo[]>([]);
   const [related, setRelated] = useState<MediaSummary[]>([]);
@@ -339,6 +482,63 @@ export default function MediaDetail({ media, store, onBack, onOpen, onOpenCollec
     setOtimista(o => ({ ...o, completed: undefined }));
   };
 
+  // Segurar 3s no card do episódio: marca como assistido ou remove de assistido.
+  const toggleEpisodeWatched = async (seasonNum: number, ep: number, watched: boolean) => {
+    const it = await ensureLib();
+    if (!it) {
+      toast.error('Não deu pra salvar agora. Tente de novo.');
+      return;
+    }
+    store.setEpisodeWatched(it.id, seasonNum, ep, watched);
+    const label = rotuloEpisodio(details?.seasons, seasonNum, ep);
+    toast[watched ? 'success' : 'info'](
+      watched ? `Episódio ${label} marcado como assistido` : `Episódio ${label} removido dos assistidos`,
+    );
+  };
+
+  // Marcar ou desmarcar a temporada inteira selecionada.
+  const toggleSeasonWatched = async (seasonNum: number, watched: boolean) => {
+    const it = await ensureLib();
+    if (!it) {
+      toast.error('Não deu pra salvar agora. Tente de novo.');
+      return;
+    }
+    if (store.setSeasonWatched) {
+      store.setSeasonWatched(it.id, seasonNum, watched);
+    } else if (it.seasons) {
+      const seasons = it.seasons.map(s => {
+        if (s.number !== seasonNum) return s;
+        const list = watched ? Array.from({ length: Math.max(0, s.totalEpisodes) }, (_, i) => i + 1) : [];
+        return { ...s, watchedList: list, watchedEpisodes: list.length, partialEpisodeTime: undefined };
+      });
+      store.updateItem(it.id, { seasons, lastWatchedAt: new Date().toISOString() });
+    }
+    toast[watched ? 'success' : 'info'](
+      watched ? `Temporada ${seasonNum} marcada como assistida` : `Temporada ${seasonNum} removida dos assistidos`,
+    );
+  };
+
+  // Marcar ou desmarcar a série inteira (todas as temporadas/episódios) — chamado após confirmação.
+  const toggleSeriesWatched = async (watched: boolean) => {
+    const it = await ensureLib();
+    if (!it) {
+      toast.error('Não deu pra salvar agora. Tente de novo.');
+      return;
+    }
+    if (store.setSeriesWatched) {
+      store.setSeriesWatched(it.id, watched);
+    } else if (it.seasons) {
+      const seasons = it.seasons.map(s => {
+        const list = watched ? Array.from({ length: Math.max(0, s.totalEpisodes) }, (_, i) => i + 1) : [];
+        return { ...s, watchedList: list, watchedEpisodes: list.length, partialEpisodeTime: undefined };
+      });
+      store.updateItem(it.id, { seasons, completed: watched, lastWatchedAt: watched ? new Date().toISOString() : undefined });
+    }
+    toast[watched ? 'success' : 'info'](
+      watched ? `Série marcada como assistida (${totalEps} eps)` : 'Marcação da série removida',
+    );
+  };
+
   // Sino manual: funciona dentro ou fora da lista; desligar aqui mantém desligado
   // mesmo com o título nos Favoritos.
   const toggleNotify = () => {
@@ -425,6 +625,10 @@ export default function MediaDetail({ media, store, onBack, onOpen, onOpenCollec
   } : undefined;
 
   const movieWatched = !isSeries && (otimista.completed ?? !!liveItem?.completed);
+  const allSeriesDone = isSeries && !!(details?.seasons?.length) && details.seasons.every(s => {
+    const live = liveItem?.seasons?.find(x => x.number === s.number);
+    return seasonDone(s.totalEpisodes, live ? episodesWatched(live) : []);
+  });
 
   const rating = formatRating(details?.rating ?? media.rating, details?.votes ?? media.votes);
   // Lançamento MM/AAAA (ex 05/2026) a partir da data completa do TMDB; cai no ano.
@@ -558,6 +762,19 @@ export default function MediaDetail({ media, store, onBack, onOpen, onOpenCollec
               {movieWatched ? <CheckCheck className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
             </Button>
           )}
+          {isSeries && details?.seasons && details.seasons.length > 0 && (
+            <Button
+              variant={allSeriesDone ? 'default' : 'outline'}
+              className="shrink-0 gap-1.5"
+              title={allSeriesDone ? 'Série marcada como assistida — toque pra desmarcar' : 'Marcar série inteira como assistida'}
+              aria-label={allSeriesDone ? 'Desmarcar série completa' : 'Marcar série completa'}
+              data-marcar-serie
+              onClick={() => setConfirmSerieOpen(true)}
+            >
+              {allSeriesDone ? <CheckCheck className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              <span>{allSeriesDone ? 'Série assistida' : 'Série toda'}</span>
+            </Button>
+          )}
           {/* Sem botão "Coleção" aqui (decisão dele 01/11/2026): na TV e no celular a pasta da saga abre pelo
               "Faz parte da coleção", embaixo do Elenco. */}
           {/* Abrir na TV (pedido dele 26/09/2026): no lugar do "Baixar eps"/"Baixar" — baixar ficou só no player.
@@ -634,11 +851,27 @@ export default function MediaDetail({ media, store, onBack, onOpen, onOpenCollec
               const s = details.seasons.find(x => x.number === selSeason) || details.seasons[0];
               const liveSeason = liveItem?.seasons?.find(x => x.number === s.number);
               const watched = liveSeason ? episodesWatched(liveSeason) : [];
+              const allSeasonDone = seasonDone(s.totalEpisodes, watched);
               const pages = pageCount(s.totalEpisodes);
               const page = Math.min(epPage, pages - 1);
               return (
                 <>
-                  {/* Abas de 12 episódios ("1-12", "13-24"…): ✓ na aba toda assistida,
+                  {/* Ação da temporada + dica discreta de segurar 3s no episódio. */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Button
+                      type="button"
+                      variant={allSeasonDone ? 'secondary' : 'outline'}
+                      size="sm"
+                      className="h-8 gap-1.5 text-xs"
+                      data-marcar-temporada={s.number}
+                      onClick={() => { void toggleSeasonWatched(s.number, !allSeasonDone); }}
+                    >
+                      {allSeasonDone ? <CheckCheck className="w-3.5 h-3.5 text-green-400" /> : <Check className="w-3.5 h-3.5" />}
+                      {allSeasonDone ? `Desmarcar T${s.number}` : `Marcar T${s.number} completa`}
+                    </Button>
+                    <span className="text-[11px] text-muted-foreground">Segure 3s no episódio pra marcar/desmarcar</span>
+                  </div>
+                  {/* Abas de 12 episódios ("1-12" na T1; "1-12 (152-163)" a partir da T2): ✓ na aba toda assistida,
                       setas pra avançar/voltar, aba aberta lembrada (episodePages.ts). */}
                   {pages > 1 && (
                     <div className="flex items-center gap-1">
@@ -652,7 +885,7 @@ export default function MediaDetail({ media, store, onBack, onOpen, onOpenCollec
                           return (
                             <button key={p} type="button" onClick={() => goPage(p)} data-page-active={p === page ? '1' : undefined}
                               className={`shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium ${p === page ? 'bg-primary/20 text-primary ring-1 ring-inset ring-primary' : 'bg-muted text-muted-foreground'}`}>
-                              {pageLabel(p, s.totalEpisodes)}
+                              {rotuloAbaEpisodios(details.seasons, s.number, p, s.totalEpisodes)}
                               {done && <Check className="w-3 h-3 text-green-500" />}
                             </button>
                           );
@@ -667,9 +900,11 @@ export default function MediaDetail({ media, store, onBack, onOpen, onOpenCollec
                   <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
                     {pageEpisodes(page, s.totalEpisodes).map(ep => {
                       const seen = watched.includes(ep);
-                      // Data de exibição do episódio: futura = "Em breve" (não dá pra
-                      // assistir ainda), últimos 30 dias = "Novo". Sem data, nada.
-                      const info = seasonEps.find(e => e.number === ep);
+                      const absEp = numeroAbsoluto(details.seasons, s.number, ep);
+                      const label = rotuloEpisodio(details.seasons, s.number, ep);
+                      // Data de exibição e capa (still): em animes longos (ex.: Naruto Shippuden T8),
+                      // a TMDB devolve `episode_number` absoluto (152..175); `encontrarInfoEpisodio` casa ambos.
+                      const info = encontrarInfoEpisodio(seasonEps, ep, absEp);
                       const air = info?.airDate;
                       const still = info?.stillUrl;
                       const emBreve = isUpcoming(air);
@@ -681,51 +916,23 @@ export default function MediaDetail({ media, store, onBack, onOpen, onOpenCollec
                       const downloaded = dls.has(epKey(media.tmdbId, s.number, ep));
                       const dlItem = dlItems.get(epKey(media.tmdbId, s.number, ep)) ?? mp4Como(epKey(media.tmdbId, s.number, ep));
                       return (
-                        <button
+                        <EpCard
                           key={ep}
-                          onClick={() => playEpisode(s.number, ep)}
-                          className={`relative aspect-video overflow-hidden rounded-lg flex items-center justify-center text-sm font-medium border transition ${seen ? 'border-primary/40 bg-primary/10 text-primary' : 'border-border bg-muted/50 hover:border-primary text-foreground'}`}
-                        >
-                          {still && (
-                            <img src={still} alt={`Episódio ${ep}`} loading="lazy"
-                              className={`absolute inset-0 w-full h-full object-cover ${emBreve ? 'opacity-40' : seen ? 'opacity-35 grayscale' : 'opacity-70'}`} />
-                          )}
-                          <span className={`relative z-10 ${still ? 'px-1.5 rounded bg-black/60 text-white' : ''}`}>{ep}</span>
-                          {espelhado && (
-                            <span className="absolute top-0 inset-x-0 text-[8px] font-semibold py-0.5 rounded-t bg-primary text-primary-foreground">Espelhado</span>
-                          )}
-                          {/* Ainda não saiu: "Em breve 12/09" (data da TMDB). */}
-                          {emBreve && (
-                            <span className="absolute bottom-0 inset-x-0 z-10 flex items-center justify-center gap-1 text-[9px] font-semibold py-0.5 rounded-b bg-black/75 text-white/90">
-                              <CalendarClock className="w-2.5 h-2.5 shrink-0" /> {upcomingLabel(air)}
-                            </span>
-                          )}
-                          {novo && (
-                            <span className="absolute bottom-0 inset-x-0 text-[8px] font-semibold py-0.5 rounded-b bg-primary text-primary-foreground">Novo</span>
-                          )}
-                          {/* Assistido: badge com fundo — o check "chapado" sumia em
-                              cima da imagem do episódio. */}
-                          {seen && (
-                            <span className="absolute top-1 right-1 z-10 w-5 h-5 rounded-full bg-green-500 flex items-center justify-center shadow">
-                              <Check className="w-3.5 h-3.5 text-white" />
-                            </span>
-                          )}
-                          {/* Barra de progresso (sem tempo), como na aba Download. */}
-                          {prog && !prog.watched && prog.percent > 0 && (
-                            <span className="absolute bottom-0 inset-x-0 z-10 h-1 bg-white/25">
-                              <span className="block h-full bg-primary" style={{ width: `${prog.percent}%` }} />
-                            </span>
-                          )}
-                          {/* Duração DESTE episódio (varia dentro da temporada) —
-                              canto inferior esquerdo, acima da barra de progresso e
-                              longe do ícone de download, que fica na direita. */}
-                          {!emBreve && (info?.runtime || s.episodeDuration) > 0 && (
-                            <span className="absolute bottom-1.5 left-1 z-10 rounded bg-black/70 px-1 py-0.5 text-[9px] leading-none text-white/90">
-                              {info?.runtime || s.episodeDuration}min
-                            </span>
-                          )}
-                          <EpDownloadBadge downloaded={downloaded} item={dlItem} />
-                        </button>
+                          ep={ep}
+                          label={label}
+                          seen={seen}
+                          still={still}
+                          emBreve={emBreve}
+                          novo={novo}
+                          espelhado={espelhado}
+                          air={air}
+                          runtime={info?.runtime || s.episodeDuration || 0}
+                          prog={prog}
+                          downloaded={downloaded}
+                          dlItem={dlItem}
+                          onPlay={() => playEpisode(s.number, ep)}
+                          onToggleWatched={() => { void toggleEpisodeWatched(s.number, ep, !seen); }}
+                        />
                       );
                     })}
                   </div>
@@ -752,6 +959,29 @@ export default function MediaDetail({ media, store, onBack, onOpen, onOpenCollec
 
       <SendToTvDialog media={media} open={sendOpen} onOpenChange={setSendOpen} />
 
+      {isSeries && details?.seasons && details.seasons.length > 0 && (
+        <AlertDialog open={confirmSerieOpen} onOpenChange={setConfirmSerieOpen}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {allSeriesDone ? 'Desmarcar série completa?' : 'Marcar série completa como assistida?'}
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                {allSeriesDone
+                  ? `Isso vai remover a marcação de todos os ${totalEps} episódios de ${details.title || media.title}.`
+                  : `Isso vai marcar todos os ${totalEps} episódios (${details.seasons.length} temporadas) de ${details.title || media.title} como assistidos.`}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancelar</AlertDialogCancel>
+              <AlertDialogAction onClick={() => { void toggleSeriesWatched(!allSeriesDone); }}>
+                {allSeriesDone ? 'Desmarcar tudo' : 'Marcar tudo'}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
+
       {player && (
         <VideoPlayer
           open={!!player}
@@ -761,7 +991,7 @@ export default function MediaDetail({ media, store, onBack, onOpen, onOpenCollec
           type={media.type}
           season={player.season}
           episode={player.episode}
-          title={isSeries && player.season ? `${media.title} — T${player.season} E${player.episode}` : (details?.title || media.title)}
+          title={isSeries && player.season ? `${media.title} — T${player.season} E${rotuloEpisodio(details?.seasons, player.season, player.episode || 1)}` : (details?.title || media.title)}
           posterUrl={media.posterUrl}
           resumeAt={resumeMins > 0 ? resumeMins * 60 : undefined}
           watched={isSeries ? (player.season ? isEpisodeWatched(liveItem, player.season, player.episode) : undefined) : movieWatched}

@@ -508,6 +508,78 @@ export function useWatchStore(userId?: string) {
     }
   }, [enqueueItemWrite, loadFromDB]);
 
+  // Marca/desmarca TODOS os episódios de uma temporada em uma única gravação.
+  const setSeasonWatched = useCallback(async (itemId: string, seasonNumber: number, watched: boolean) => {
+    const lastWatchedAt = new Date().toISOString();
+    const aplicar = (seasons: Season[] | undefined): Season[] | undefined => seasons?.map(s => {
+      if (s.number !== seasonNumber) return s;
+      const list = watched ? Array.from({ length: Math.max(0, s.totalEpisodes) }, (_, i) => i + 1) : [];
+      return { ...s, watchedList: list, watchedEpisodes: list.length, partialEpisodeTime: undefined };
+    });
+    const tudoVisto = (seasons: Season[] | undefined): boolean =>
+      !!seasons?.length && seasons.every(s => (s.totalEpisodes || 0) > 0 && (s.watchedList?.length ?? s.watchedEpisodes ?? 0) >= s.totalEpisodes);
+
+    const fichaAtual = itemsRef.current.find(i => i.id === itemId);
+    let nextSeasons = fichaAtual ? aplicar(fichaAtual.seasons) : undefined;
+    let nextCompleted = fichaAtual ? tudoVisto(nextSeasons) : false;
+    if (fichaAtual && nextSeasons) {
+      const atualizadas = nextSeasons;
+      const comp = nextCompleted;
+      itemsRef.current = itemsRef.current.map(i => i.id === itemId ? { ...i, seasons: atualizadas, completed: comp, lastWatchedAt } : i);
+    }
+    setData(prev => ({
+      ...prev,
+      items: prev.items.map(item => {
+        if (item.id !== itemId || !item.seasons) return item;
+        const seasons = aplicar(item.seasons) ?? item.seasons;
+        const completed = tudoVisto(seasons);
+        if (!nextSeasons) { nextSeasons = seasons; nextCompleted = completed; }
+        return { ...item, seasons, completed, lastWatchedAt };
+      }),
+    }));
+    if (nextSeasons) {
+      const snapshot = nextSeasons;
+      const comp = nextCompleted;
+      enqueueItemWrite(itemId, async () => {
+        const { error } = await supabase.from('wm_items')
+          .update({ seasons: snapshot, completed: comp, last_watched_at: lastWatchedAt }).eq('id', itemId);
+        if (error) { reportDbError('salvar temporada', error); loadFromDB(); }
+      });
+    }
+  }, [enqueueItemWrite, loadFromDB]);
+
+  // Marca/desmarca TODOS os episódios de TODAS as temporadas da série em uma única gravação.
+  const setSeriesWatched = useCallback(async (itemId: string, watched: boolean) => {
+    const lastWatchedAt = watched ? new Date().toISOString() : undefined;
+    const aplicar = (seasons: Season[] | undefined): Season[] | undefined => seasons?.map(s => {
+      const list = watched ? Array.from({ length: Math.max(0, s.totalEpisodes) }, (_, i) => i + 1) : [];
+      return { ...s, watchedList: list, watchedEpisodes: list.length, partialEpisodeTime: undefined };
+    });
+    const fichaAtual = itemsRef.current.find(i => i.id === itemId);
+    let nextSeasons = fichaAtual ? aplicar(fichaAtual.seasons) : undefined;
+    if (fichaAtual && nextSeasons) {
+      const atualizadas = nextSeasons;
+      itemsRef.current = itemsRef.current.map(i => i.id === itemId ? { ...i, seasons: atualizadas, completed: watched, lastWatchedAt } : i);
+    }
+    setData(prev => ({
+      ...prev,
+      items: prev.items.map(item => {
+        if (item.id !== itemId || !item.seasons) return item;
+        const seasons = aplicar(item.seasons) ?? item.seasons;
+        if (!nextSeasons) nextSeasons = seasons;
+        return { ...item, seasons, completed: watched, lastWatchedAt };
+      }),
+    }));
+    if (nextSeasons) {
+      const snapshot = nextSeasons;
+      enqueueItemWrite(itemId, async () => {
+        const { error } = await supabase.from('wm_items')
+          .update({ seasons: snapshot, completed: watched, last_watched_at: lastWatchedAt ?? null }).eq('id', itemId);
+        if (error) { reportDbError('salvar serie completa', error); loadFromDB(); }
+      });
+    }
+  }, [enqueueItemWrite, loadFromDB]);
+
   // Remove o item de "Continuar assistindo" (zera progresso).
   const clearProgress = useCallback(async (itemId: string) => {
     let newSeasons: Season[] | undefined;
@@ -660,6 +732,9 @@ export function useWatchStore(userId?: string) {
       return null;
     }
     const item = dbItemToLocal(inserted);
+    // Atualiza o ref na hora: chamadas logo após `await upsertLibraryItem` (ex.: segurar 3s num
+    // episódio de série nova, marcar temporada/série) já encontram a ficha e gravam no banco.
+    itemsRef.current = [...itemsRef.current, item];
     setData(prev => ({ ...prev, items: [...prev.items, item] }));
     return item;
   }, [userId]);
@@ -732,7 +807,7 @@ export function useWatchStore(userId?: string) {
     addSection, updateSection, deleteSection,
     addItem, updateItem, deleteItem,
     incrementEpisode, decrementEpisode,
-    setEpisodeWatched, clearProgress,
+    setEpisodeWatched, setSeasonWatched, setSeriesWatched, clearProgress,
     resetSeason, resetItem,
     getStats,
     upsertLibraryItem,

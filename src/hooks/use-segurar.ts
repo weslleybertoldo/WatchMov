@@ -7,6 +7,13 @@ import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent }
 export const SEGURAR_TOQUE_MS = 500;
 const TOLERANCIA_PX = 10;
 
+export interface OpcoesSegurar {
+  /** Tempo em ms para considerar "segurar" (padrão 500 ms nos cartazes; 3000 ms nos episódios). */
+  duracaoMs?: number;
+  aoIniciar?: () => void;
+  aoEncerrar?: () => void;
+}
+
 interface Segurar {
   handlers: {
     onPointerDown: (e: ReactPointerEvent) => void;
@@ -21,15 +28,23 @@ interface Segurar {
 
 // W2 do raio-x (02/11/2026): o controle de cada capa nasce uma vez só (um objeto com as funções), em vez de 4 refs + 5
 // callbacks + 1 efeito por capa — o Início monta ~120 capas e cada gancho custa na TV. Mesmo comportamento de antes.
-function criarSegurar(aoSegurar: { current: () => void }): Segurar & { cancelar: () => void } {
+function criarSegurar(
+  aoSegurar: { current: () => void },
+  opcoes: { current: OpcoesSegurar | undefined },
+): Segurar & { cancelar: () => void } {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let inicio: { x: number; y: number } | null = null;
   let segurou = false;
+  let ativo = false;
 
   const cancelar = () => {
     if (timer) clearTimeout(timer);
     timer = null;
     inicio = null;
+    if (ativo) {
+      ativo = false;
+      opcoes.current?.aoEncerrar?.();
+    }
   };
   const disparar = () => {
     cancelar();
@@ -42,10 +57,13 @@ function criarSegurar(aoSegurar: { current: () => void }): Segurar & { cancelar:
     handlers: {
       onPointerDown: (e) => {
         segurou = false;
-        if (e.button !== 0) return;   // botão direito: quem abre é o contextmenu
-        inicio = { x: e.clientX, y: e.clientY };
+        if (e.button != null && e.button !== 0) return;   // botão direito: quem abre é o contextmenu
+        inicio = { x: e.clientX ?? 0, y: e.clientY ?? 0 };
         if (timer) clearTimeout(timer);
-        timer = setTimeout(disparar, SEGURAR_TOQUE_MS);
+        const ms = opcoes.current?.duracaoMs ?? SEGURAR_TOQUE_MS;
+        ativo = true;
+        opcoes.current?.aoIniciar?.();
+        timer = setTimeout(disparar, ms);
       },
       onPointerMove: (e) => {
         if (inicio && Math.hypot(e.clientX - inicio.x, e.clientY - inicio.y) > TOLERANCIA_PX) cancelar();
@@ -53,10 +71,12 @@ function criarSegurar(aoSegurar: { current: () => void }): Segurar & { cancelar:
       onPointerUp: cancelar,
       onPointerCancel: cancelar,
       onPointerLeave: cancelar,
-      // Android: o toque longo também dispara o contextmenu (às vezes antes do nosso tempo) — vira o mesmo "segurar" e
-      // não deixa abrir o menu do sistema nem selecionar o texto. No PC o botão direito faz o mesmo.
+      // Android: o toque longo dispara contextmenu (~500 ms). Para cartazes (500 ms), já vira o "segurar"; para
+      // episódios com duração longa (ex. 3000 ms), apenas bloqueia o menu nativo sem disparar antes do tempo.
       onContextMenu: (e) => {
         e.preventDefault();
+        const ms = opcoes.current?.duracaoMs ?? SEGURAR_TOQUE_MS;
+        if (ms > SEGURAR_TOQUE_MS) return;
         if (!segurou) disparar();
       },
     },
@@ -69,11 +89,13 @@ function criarSegurar(aoSegurar: { current: () => void }): Segurar & { cancelar:
   };
 }
 
-export function useSegurar(aoSegurar: () => void): Segurar {
+export function useSegurar(aoSegurar: () => void, opcoes?: OpcoesSegurar): Segurar {
   const cb = useRef(aoSegurar);
   cb.current = aoSegurar;
+  const opt = useRef(opcoes);
+  opt.current = opcoes;
   const controle = useRef<ReturnType<typeof criarSegurar> | null>(null);
-  if (!controle.current) controle.current = criarSegurar(cb);
+  if (!controle.current) controle.current = criarSegurar(cb, opt);
   const c = controle.current;
   useEffect(() => c.cancelar, [c]);
   return c;

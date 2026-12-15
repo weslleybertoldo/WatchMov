@@ -1176,9 +1176,9 @@ function PainelEpisodios({ serie, atual, aoEscolher, aoFechar }: {
     fetch(urlTemporadaTmdb(serie.tmdb, t.n, serie.chave), { signal: AbortSignal.timeout(10_000) })
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null)
-      .then((j: unknown) => { if (vivo) setListas((m) => ({ ...m, [t.n]: episodiosDaTemporada(j, t.total) })); });
+      .then((j: unknown) => { if (vivo) setListas((m) => ({ ...m, [t.n]: episodiosDaTemporada(j, t.total, t.offset ?? 0) })); });
     return () => { vivo = false; };
-  }, [t.n, t.total, pronta, serie.chave, serie.tmdb]);
+  }, [t.n, t.total, t.offset, pronta, serie.chave, serie.tmdb]);
 
   // Abre com o episódio que toca no meio da lista (= o foco no EP atual do APK).
   useEffect(() => {
@@ -1186,7 +1186,7 @@ function PainelEpisodios({ serie, atual, aoEscolher, aoFechar }: {
     listaRef.current?.querySelector<HTMLElement>('[data-atual]')?.scrollIntoView({ block: 'center' });
   }, [atual, t.n, pronta]);
 
-  const eps = pronta ?? episodiosDaTemporada(null, t.total);
+  const eps = pronta ?? episodiosDaTemporada(null, t.total, t.offset ?? 0);
   const hoje = new Date();
   return (
     <Caixa titulo="Episódios" larga aoFechar={aoFechar}>
@@ -1228,7 +1228,7 @@ function PainelEpisodios({ serie, atual, aoEscolher, aoFechar }: {
                 ) : null}
               </div>
               <div className="min-w-0 flex-1">
-                <div className="truncate text-sm font-medium">{e.n}. {e.nome}</div>
+                <div className="truncate text-sm font-medium">{e.abs ? `${e.n}/${e.abs}` : e.n}. {e.nome}</div>
                 <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-white/55">
                   {ehAtual && <span className="text-violet-300">Tocando</span>}
                   {visto && <span className="text-green-400">✓ Assistido</span>}

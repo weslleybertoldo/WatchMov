@@ -277,7 +277,12 @@ let engolirOk = false;
 let ultimoEngolido = 0;
 
 function zerarSegurar() {
-  if (segurando) clearTimeout(segurando.timer);
+  if (segurando) {
+    clearTimeout(segurando.timer);
+    if (!segurando.disparou && segurando.el.isConnected) {
+      segurando.el.dispatchEvent(new CustomEvent('tv-segurar-fim', { bubbles: true }));
+    }
+  }
   segurando = null;
   engolirOk = false;
 }
@@ -305,6 +310,9 @@ function okApertado(e: KeyboardEvent) {
   if (segurando || e.repeat) return;
   const chave = a.getAttribute('data-tv-key');
   if (chave) ultimoCartaz = chave;
+  const attrMs = Number(a.getAttribute('data-tv-hold'));
+  const ms = Number.isFinite(attrMs) && attrMs > 0 ? attrMs : SEGURAR_MS;
+  a.dispatchEvent(new CustomEvent('tv-segurar-inicio', { bubbles: true, detail: { ms } }));
   const s = {
     el: a,
     disparou: false,
@@ -312,8 +320,9 @@ function okApertado(e: KeyboardEvent) {
       s.disparou = true;
       engolirOk = true;
       ultimoEngolido = Date.now();
+      a.dispatchEvent(new CustomEvent('tv-segurar-fim', { bubbles: true }));
       a.dispatchEvent(new CustomEvent('tv-segurar', { bubbles: true }));
-    }, SEGURAR_MS),
+    }, ms),
   };
   segurando = s;
 }

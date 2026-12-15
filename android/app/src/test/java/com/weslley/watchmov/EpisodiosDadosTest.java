@@ -103,8 +103,8 @@ public class EpisodiosDadosTest {
         assertEquals("Parou em 02:05", EpisodiosDados.info(d.eps.get(3), true, 125_000));
         assertEquals("✓ Assistido", EpisodiosDados.info(d.eps.get(0), true, 125_000));   // atual já visto
         assertEquals("Em breve 12/12", EpisodiosDados.info(d.eps.get(4), false, 0));
-        assertEquals("E2 · 25 min", EpisodiosDados.info(new EpisodiosDados.Ep(2, null, null, 25, false, 0, null), false, 0));
-        assertEquals("Episódio 3", EpisodiosDados.info(new EpisodiosDados.Ep(3, null, null, 0, false, 0, null), false, 0));
+        assertEquals("E2 · 25 min", EpisodiosDados.info(new EpisodiosDados.Ep(2, 2, null, null, 25, false, 0, null), false, 0));
+        assertEquals("Episódio 3", EpisodiosDados.info(new EpisodiosDados.Ep(3, 3, null, null, 0, false, 0, null), false, 0));
         assertEquals("1:02:03", EpisodiosDados.relogio(3_723_000));
         assertEquals("00:00", EpisodiosDados.relogio(-5));
         assertNull(EpisodiosDados.emBreve("2026-11-06", "2026-11-06"));   // estreia hoje: já dá pra ver
@@ -119,9 +119,28 @@ public class EpisodiosDadosTest {
         assertNull(EpisodiosDados.temporadaEpisodio("46298:tv:x:1"));
         assertNull(EpisodiosDados.temporadaEpisodio(null));
         assertEquals("Hunter x Hunter", EpisodiosDados.serieDoTitulo("Hunter x Hunter — T1 E4"));
+        assertEquals("Naruto Shippuden", EpisodiosDados.serieDoTitulo("Naruto Shippuden — T8 E12/163"));
         assertEquals("Dois Homens e Meio", EpisodiosDados.serieDoTitulo("Dois Homens e Meio — T5 E15"));
         assertEquals("X-Men '97", EpisodiosDados.serieDoTitulo("X-Men '97 - T1 E2"));
         assertEquals("A Odisseia", EpisodiosDados.serieDoTitulo("A Odisseia"));
         assertEquals("", EpisodiosDados.serieDoTitulo(null));
+    }
+
+    @Test public void animeComNumeracaoAbsolutaNaTmdbCasaCapasERotuloEpTotal() {
+        String appNaruto = "{\"tmdb\":31910,\"chave\":\"k\",\"temporadas\":["
+            + "{\"n\":1,\"total\":32,\"vistos\":[],\"pct\":{}},"
+            + "{\"n\":8,\"total\":24,\"offset\":151,\"min\":23,\"vistos\":[2],\"pct\":{}}]}";
+        String tmdbT8 = "{\"episodes\":["
+            + "{\"episode_number\":152,\"name\":\"Notícias Sombrias\",\"still_path\":\"/n152.jpg\",\"runtime\":23},"
+            + "{\"episode_number\":153,\"name\":\"Seguindo a Sombra do Mestre\",\"still_path\":\"/n153.jpg\",\"runtime\":23}]}";
+        EpisodiosDados d = EpisodiosDados.montar(EpisodiosDados.serieDoApp(appNaruto), 8, tmdbT8, "2026-12-14");
+        assertEquals(24, d.eps.size());                 // não infla para 175
+        assertEquals("1/152", d.eps.get(0).rotulo());
+        assertEquals("Notícias Sombrias", d.eps.get(0).nome);
+        assertEquals("https://image.tmdb.org/t/p/w300/n152.jpg", d.eps.get(0).imagem);
+        assertEquals("E1/152 · 23 min", EpisodiosDados.info(d.eps.get(0), false, 0));
+        assertEquals("2/153", d.eps.get(1).rotulo());
+        assertTrue(d.eps.get(1).visto);
+        assertEquals("✓ Assistido", EpisodiosDados.info(d.eps.get(1), false, 0));
     }
 }
