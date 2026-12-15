@@ -16,6 +16,15 @@ describe('endereço das Fontes 5 e 6', () => {
     expect(build('superflix')({ type: 'tv', tmdbId: 2691, imdbId: 'tt0369179', season: 5, episode: 15 })).toBe('https://superflixapi.boats/serie/tt0369179/5/15');
     expect(build('superflix')({ type: 'movie', tmdbId: 1368337, imdbId: 'tt33764258' })).toBe('https://superflixapi.boats/filme/tt33764258');
   });
+
+  it('providerEpisode sobrescreve o número do episódio nas URLs (animes com numeração contínua na TMDB)', () => {
+    const alvo = { type: 'tv' as const, tmdbId: 31910, imdbId: 'tt0988824', season: 8, episode: 12, providerEpisode: 163 };
+    expect(build('embedmovies')(alvo)).toBe('https://myembed.biz/serie/31910/8/163');
+    expect(build('pomfy')(alvo)).toBe('https://api.pomfy.stream/serie/31910/8/163');
+    expect(build('superflix')(alvo)).toBe('https://superflixapi.boats/serie/tt0988824/8/163');
+    expect(build('warezcdn')(alvo)).toBe('https://warezcdn.sbs/serie/31910/8/163');
+    expect(build('megaembed')(alvo)).toBe('https://megaembed.com/embed/31910/8/163');
+  });
 });
 
 describe('rotuloDaFonte', () => {

@@ -47,7 +47,9 @@ vi.mock('@/lib/tmdb', async () => {
 vi.mock('@/components/streaming/CastRow', () => ({ default: () => null }));
 vi.mock('@/components/streaming/SendToTvDialog', () => ({ default: () => null }));
 vi.mock('@/components/VideoPlayer', () => ({
-  default: ({ title }: { title: string }) => <div data-testid="video-player">{title}</div>,
+  default: ({ title, providerEpisode }: { title: string; providerEpisode?: number }) => (
+    <div data-testid="video-player" data-provider-ep={providerEpisode ?? ''}>{title}</div>
+  ),
 }));
 vi.mock('@/hooks/use-android-back', () => ({ useAndroidBackButton: () => {} }));
 vi.mock('@/lib/downloads', () => ({
@@ -153,11 +155,15 @@ describe('MediaDetail — numeração ep/total, capas T8, segurar 3s e marcar te
 
     vi.useFakeTimers();
 
-    // Ep 1 (não assistido) → segurar 3s marca assistido sem abrir player
+    // Ep 1 (não assistido): clique rápido (<1s) NÃO mostra visual; 1s mostra visual; 3s marca sem abrir player
     const ep1 = document.querySelector<HTMLButtonElement>('button[data-ep="1"]')!;
+    expect(ep1.getAttribute('data-tv-hold-delay')).toBe('1000');
     fireEvent.pointerDown(ep1, { button: 0, clientX: 10, clientY: 10 });
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(ep1.getAttribute('data-holding')).toBeNull();
+    act(() => { vi.advanceTimersByTime(500); });
     expect(ep1.getAttribute('data-holding')).toBe('1');
-    await act(async () => { vi.advanceTimersByTime(3000); });
+    await act(async () => { vi.advanceTimersByTime(2000); });
     fireEvent.pointerUp(ep1);
     fireEvent.click(ep1); // clique residual após segurar deve ser engolido
     expect(store.setEpisodeWatched).toHaveBeenCalledWith('item-naruto', 8, 1, true);
@@ -170,13 +176,15 @@ describe('MediaDetail — numeração ep/total, capas T8, segurar 3s e marcar te
     fireEvent.pointerUp(ep2);
     expect(store.setEpisodeWatched).toHaveBeenCalledWith('item-naruto', 8, 2, false);
 
-    // Clique curto no ep 3 abre o player com título T8 E3/154
+    // Clique curto no ep 3 não ativa visual e abre o player com título T8 E3/154 e providerEpisode=154
     const ep3 = document.querySelector<HTMLButtonElement>('button[data-ep="3"]')!;
     fireEvent.pointerDown(ep3, { button: 0, clientX: 10, clientY: 10 });
     act(() => { vi.advanceTimersByTime(200); });
+    expect(ep3.getAttribute('data-holding')).toBeNull();
     fireEvent.pointerUp(ep3);
     await act(async () => { fireEvent.click(ep3); });
     expect(screen.getByTestId('video-player').textContent).toBe('Naruto Shippuden — T8 E3/154');
+    expect(screen.getByTestId('video-player').getAttribute('data-provider-ep')).toBe('154');
   });
 
   it('botões de marcar temporada inteira e marcar série inteira (com confirmação)', async () => {

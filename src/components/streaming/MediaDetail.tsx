@@ -5,7 +5,7 @@ import { generateId } from '@/store/useWatchStore';
 import { formatRating, upcomingLabel } from '@/lib/formatters';
 import { ESTILO_CLASSIFICACAO } from '@/lib/classificacao';
 import { pageCount, pageEpisodes, pageOfEpisode, defaultPage, loadEpisodePage, saveEpisodePage, seasonDone, loadSeason, saveSeason } from '@/lib/episodePages';
-import { rotuloEpisodio, rotuloAbaEpisodios, numeroAbsoluto, encontrarInfoEpisodio } from '@/lib/episodioNumero';
+import { rotuloEpisodio, rotuloAbaEpisodios, numeroAbsoluto, encontrarInfoEpisodio, episodioParaFonte } from '@/lib/episodioNumero';
 import { useSegurar } from '@/hooks/use-segurar';
 import { Button } from '@/components/ui/button';
 import {
@@ -54,6 +54,7 @@ interface StoreLike {
 }
 
 const SEGURAR_EP_MS = 3000;
+const ATRASO_VISUAL_EP_MS = 1000;
 
 interface EpCardProps {
   ep: number;
@@ -84,6 +85,7 @@ function EpCard({
 
   const segurar = useSegurar(() => toggleRef.current(), {
     duracaoMs: SEGURAR_EP_MS,
+    atrasoVisualMs: ATRASO_VISUAL_EP_MS,
     aoIniciar: () => setSegurando(true),
     aoEncerrar: () => setSegurando(false),
   });
@@ -112,6 +114,7 @@ function EpCard({
       ref={btnRef}
       type="button"
       data-tv-hold={SEGURAR_EP_MS}
+      data-tv-hold-delay={ATRASO_VISUAL_EP_MS}
       data-ep={ep}
       data-ep-label={label}
       data-ep-watched={seen ? '1' : '0'}
@@ -245,7 +248,7 @@ export default function MediaDetail({ media, store, onBack, onOpen, onOpenCollec
   );
   // Versão "viva" do store (reflete marcações de episódio/progresso em tempo real).
   const liveItem = store.data.items.find(i => i.tmdbId === media.tmdbId && i.type === storeType) ?? libItem;
-  const [player, setPlayer] = useState<null | { season?: number; episode?: number }>(null);
+  const [player, setPlayer] = useState<null | { season?: number; episode?: number; providerEpisode?: number }>(null);
   const [selSeason, setSelSeason] = useState(1);
   // Aba de episódios (12 por aba) da temporada aberta — ver episodePages.ts.
   const [epPage, setEpPage] = useState(0);
@@ -423,7 +426,15 @@ export default function MediaDetail({ media, store, onBack, onOpen, onOpenCollec
     adotarProgressoRemoto(doBanco, media.tmdbId, 'tv', seasonNum, ep, isEpisodeWatched(doBanco, seasonNum, ep), clearResumeNative);
     const k = epKey(media.tmdbId, seasonNum, ep);
     if (dls.has(k) && await playDownloaded(k)) return;
-    setPlayer({ season: seasonNum, episode: ep });
+    // Animes cuja TMDB usa numeração contínua entre temporadas (ex.: Naruto Shippuden T8 = 152..175,
+    // One Piece T2 = 62..77, Hunter x Hunter T2 = 63..136): manda o episode_number real da TMDB pras
+    // fontes para não repetir/cair no episódio errado, mantendo (seasonNum, ep) nas chaves internas.
+    const absEp = numeroAbsoluto(details?.seasons, seasonNum, ep);
+    const epsInfo = seasonNum === selSeason && seasonEps.length > 0
+      ? seasonEps
+      : await getSeasonEpisodes(media.tmdbId, seasonNum).catch(() => []);
+    const provEp = episodioParaFonte(epsInfo, ep, absEp);
+    setPlayer({ season: seasonNum, episode: ep, ...(provEp !== ep ? { providerEpisode: provEp } : {}) });
   };
   // Veio do atalho "espelhando na TV": abre direto o episódio/filme que está lá (1x).
   const autoPlayRef = useRef(false);
@@ -991,6 +1002,7 @@ export default function MediaDetail({ media, store, onBack, onOpen, onOpenCollec
           type={media.type}
           season={player.season}
           episode={player.episode}
+          providerEpisode={player.providerEpisode}
           title={isSeries && player.season ? `${media.title} — T${player.season} E${rotuloEpisodio(details?.seasons, player.season, player.episode || 1)}` : (details?.title || media.title)}
           posterUrl={media.posterUrl}
           resumeAt={resumeMins > 0 ? resumeMins * 60 : undefined}

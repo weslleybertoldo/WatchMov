@@ -272,14 +272,21 @@ const NATIVO_CLICA = 'button, a[href], input, select, textarea, summary';
 // nele. Pausa maior que REPETICAO_MS sem repetição = o soltar se perdeu: o próximo OK vale normal.
 export const SEGURAR_MS = 500;
 const REPETICAO_MS = 400;
-let segurando: { el: HTMLElement; timer: ReturnType<typeof setTimeout>; disparou: boolean } | null = null;
+let segurando: {
+  el: HTMLElement;
+  timer: ReturnType<typeof setTimeout>;
+  visualTimer?: ReturnType<typeof setTimeout>;
+  visualAtivo: boolean;
+  disparou: boolean;
+} | null = null;
 let engolirOk = false;
 let ultimoEngolido = 0;
 
 function zerarSegurar() {
   if (segurando) {
     clearTimeout(segurando.timer);
-    if (!segurando.disparou && segurando.el.isConnected) {
+    if (segurando.visualTimer) clearTimeout(segurando.visualTimer);
+    if (segurando.visualAtivo && !segurando.disparou && segurando.el.isConnected) {
       segurando.el.dispatchEvent(new CustomEvent('tv-segurar-fim', { bubbles: true }));
     }
   }
@@ -312,18 +319,35 @@ function okApertado(e: KeyboardEvent) {
   if (chave) ultimoCartaz = chave;
   const attrMs = Number(a.getAttribute('data-tv-hold'));
   const ms = Number.isFinite(attrMs) && attrMs > 0 ? attrMs : SEGURAR_MS;
-  a.dispatchEvent(new CustomEvent('tv-segurar-inicio', { bubbles: true, detail: { ms } }));
-  const s = {
+  const attrDelay = Number(a.getAttribute('data-tv-hold-delay'));
+  const delay = Number.isFinite(attrDelay) && attrDelay > 0 && attrDelay < ms ? attrDelay : 0;
+  const s: NonNullable<typeof segurando> = {
     el: a,
     disparou: false,
+    visualAtivo: false,
     timer: setTimeout(() => {
+      if (s.visualTimer) { clearTimeout(s.visualTimer); s.visualTimer = undefined; }
       s.disparou = true;
       engolirOk = true;
       ultimoEngolido = Date.now();
-      a.dispatchEvent(new CustomEvent('tv-segurar-fim', { bubbles: true }));
+      if (s.visualAtivo) {
+        s.visualAtivo = false;
+        a.dispatchEvent(new CustomEvent('tv-segurar-fim', { bubbles: true }));
+      }
       a.dispatchEvent(new CustomEvent('tv-segurar', { bubbles: true }));
     }, ms),
   };
+  if (delay > 0) {
+    s.visualTimer = setTimeout(() => {
+      s.visualTimer = undefined;
+      if (segurando !== s || s.disparou || !a.isConnected) return;
+      s.visualAtivo = true;
+      a.dispatchEvent(new CustomEvent('tv-segurar-inicio', { bubbles: true, detail: { ms: ms - delay } }));
+    }, delay);
+  } else {
+    s.visualAtivo = true;
+    a.dispatchEvent(new CustomEvent('tv-segurar-inicio', { bubbles: true, detail: { ms } }));
+  }
   segurando = s;
 }
 

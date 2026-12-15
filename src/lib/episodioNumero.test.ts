@@ -5,6 +5,7 @@ import {
   rotuloEpisodio,
   rotuloAbaEpisodios,
   encontrarInfoEpisodio,
+  episodioParaFonte,
 } from './episodioNumero';
 import type { TmdbEpisodeInfo } from './tmdb';
 
@@ -65,5 +66,19 @@ describe('episodioNumero', () => {
     ];
     expect(encontrarInfoEpisodio(tmdbRel, 2, 10)?.name).toBe('Gato no Saco');
     expect(encontrarInfoEpisodio(tmdbRel, 5, 13)).toBeUndefined();
+  });
+
+  it('episodioParaFonte devolve episode_number contínuo da TMDB em animes e relativo em séries normais', () => {
+    const narutoT8: TmdbEpisodeInfo[] = [
+      { number: 152, name: 'Notícias Sombrias' },
+      { number: 163, name: 'Explosão! Modo Sábio' },
+    ];
+    const breakingBadT2: TmdbEpisodeInfo[] = [
+      { number: 1, name: 'Seven Thirty-Seven' },
+      { number: 3, name: 'Bit by a Dead Bee' },
+    ];
+    expect(episodioParaFonte(narutoT8, 12, 163)).toBe(163);
+    expect(episodioParaFonte(breakingBadT2, 3, 10)).toBe(3);
+    expect(episodioParaFonte([], 12, 163)).toBe(12);
   });
 });

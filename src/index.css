@@ -224,7 +224,7 @@ html:not(.tv) .toque:active:not(:disabled) {
 
 .animate-ep-hold {
   transform-origin: left;
-  animation: epHoldBar 3000ms linear forwards;
+  animation: epHoldBar 2000ms linear forwards;
 }
 
 /* TV (W3 do app do Fire TV): sem mouse nem toque, o item focado pelas setas precisa aparecer

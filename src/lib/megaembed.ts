@@ -18,7 +18,7 @@ export const MIME_MP4 = 'video/mp4';
 
 export interface OpcaoMega { file: string; type: string; label: string; noReferrer?: boolean }
 export interface Dimensoes { w: number; h: number }
-export interface AlvoMega { tmdbId: number; type: 'movie' | 'tv'; season?: number; episode?: number }
+export interface AlvoMega { tmdbId: number; type: 'movie' | 'tv'; season?: number; episode?: number; episodioAbsoluto?: number }
 
 export type MegaResultado =
   | { tipo: 'achou'; links: SniffResult[] }
@@ -212,9 +212,8 @@ export async function conferirComServidores(o: OpcaoMega, servidores: string[]):
     : { ...c, file: o.file, tentou: candidatos.length };
 }
 
-// Fonte 7 por HTTP. `sinal.cancelado` (fechou o título / trocou a fonte) para a cadeia no próximo passo.
-export async function resolverMegaEmbed(alvo: AlvoMega, sinal: { cancelado: boolean } = { cancelado: false }): Promise<MegaResultado> {
-  if (!Capacitor.isNativePlatform()) return { tipo: 'webview', motivo: 'sem-nativo' };   // no navegador o CORS barra
+// Uma tentativa do MegaEmbed pra um par específico (season, episode).
+async function resolverMegaEmbedUma(alvo: AlvoMega, sinal: { cancelado: boolean }): Promise<MegaResultado> {
   const pagina = await pedir(urlMegaEmbed(alvo), { cab: { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' } });
   const html = texto(pagina.data);
   if (pagina.status === 404) return { tipo: 'nao-tem', motivo: 'f7-404' };
@@ -249,4 +248,20 @@ export async function resolverMegaEmbed(alvo: AlvoMega, sinal: { cancelado: bool
       quality: rotuloDe(c.dim) || undefined, provider: 'megaembed', option: c.o.label,
     })),
   };
+}
+
+// Fonte 7 por HTTP. `sinal.cancelado` (fechou o título / trocou a fonte) para a cadeia no próximo passo.
+export async function resolverMegaEmbed(alvo: AlvoMega, sinal: { cancelado: boolean } = { cancelado: false }): Promise<MegaResultado> {
+  if (!Capacitor.isNativePlatform()) return { tipo: 'webview', motivo: 'sem-nativo' };   // no navegador o CORS barra
+  const primeiro = await resolverMegaEmbedUma(alvo, sinal);
+  if (primeiro.tipo === 'achou' || sinal.cancelado) return primeiro;
+  // Animes com numeração contínua na TMDB (ex.: Naruto Shippuden T8 = eps 152..175): o MegaEmbed pode catalogar
+  // todos os episódios na T1 (`/embed/31910/1/163`) em vez de `/embed/31910/8/163`. A guarda `episodioDaPagina`
+  // continua exigindo T1E163 real, então catálogos que caem em T1E1 continuam rejeitados.
+  const abs = alvo.episodioAbsoluto;
+  if (alvo.type === 'tv' && primeiro.tipo === 'nao-tem' && abs && abs > 0 && (alvo.season ?? 1) > 1) {
+    const plano = await resolverMegaEmbedUma({ tmdbId: alvo.tmdbId, type: 'tv', season: 1, episode: abs }, sinal);
+    if (plano.tipo === 'achou') return plano;
+  }
+  return primeiro;
 }
