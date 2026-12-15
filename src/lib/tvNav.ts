@@ -79,6 +79,40 @@ export function voltaProTopo(naBarra: boolean, fundoNaPagina: number, alturaTela
   return naBarra || fundoNaPagina + FOLGA_BAIXO <= alturaTela;
 }
 
+// Centralização vertical na área útil (abaixo da barra fixa do topo) — pedido dele 15/12/2026:
+// ao subir/descer com as setas, o item focado vai pro CENTRO da área útil em vez de ficar colado
+// ou cortado atrás do cabeçalho. Usa coordenadas absolutas da página (invariantes durante o smooth scroll).
+export function alvoRolagemVertical(
+  topoNaPagina: number,
+  fundoNaPagina: number,
+  alturaTela: number,
+  alturaCabecalho: number,
+  maxRolagem: number,
+): number {
+  if (alturaTela <= 0 || maxRolagem <= 0) return 0;
+  if (voltaProTopo(false, fundoNaPagina, alturaTela)) return 0;
+  const topoUtil = Math.max(0, alturaCabecalho);
+  const areaUtil = Math.max(1, alturaTela - topoUtil);
+  const alturaItem = Math.max(0, fundoNaPagina - topoNaPagina);
+  const alvo = alturaItem >= areaUtil
+    ? topoNaPagina - topoUtil - 16
+    : (topoNaPagina + fundoNaPagina) / 2 - (topoUtil + areaUtil / 2);
+  return Math.max(0, Math.min(Math.round(alvo), Math.max(0, Math.round(maxRolagem))));
+}
+
+// Centralização horizontal dentro de uma fileira/faixa rolável (cartazes, elenco, abas).
+export function alvoRolagemHorizontal(
+  esqNoContainer: number,
+  dirNoContainer: number,
+  larguraContainer: number,
+  maxRolagem: number,
+): number {
+  if (larguraContainer <= 0 || maxRolagem <= 0) return 0;
+  const centro = (esqNoContainer + dirNoContainer) / 2;
+  const alvo = centro - larguraContainer / 2;
+  return Math.max(0, Math.min(Math.round(alvo), Math.max(0, Math.round(maxRolagem))));
+}
+
 // Setinha do ▣ Servidor (26/09/2026, pedido dele): a página do servidor é um iframe de outro site e as setas não
 // entram nele. ↓ num botão da barra de cima (sem vizinho embaixo) liga um ponteiro nativo (TvCursor.java): as setas
 // movem, o OK toca. A linha de saída é o TOPO da página — passar dele devolve o foco pro botão (antes era a base
@@ -100,26 +134,23 @@ function visivel(el: HTMLElement): boolean {
 }
 
 // A parte cara de "visível": fora de camada escondida/inerte e com o estilo calculado à vista.
-// W4 do raio-x (02/11/2026): botão de diálogo SAINDO (Radix, data-state="closed" durante a animação de saída) não conta.
-const FORA_DAS_SETAS = '[aria-hidden="true"], [inert], [role="dialog"][data-state="closed"], [role="alertdialog"][data-state="closed"]';
+// W4 do raio-x (02/11/2026): botão de diálogo/menu SAINDO (data-state="closed" durante a animação de saída) não conta.
+const FORA_DAS_SETAS = '[aria-hidden="true"], [inert], [role="dialog"][data-state="closed"], [role="alertdialog"][data-state="closed"], [role="menu"][data-state="closed"], [role="listbox"][data-state="closed"], [data-tv-popup][data-state="closed"]';
+const CAMADAS_POPUP = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-tv-popup]';
 function visivelPeloEstilo(el: HTMLElement): boolean {
   if (el.closest(FORA_DAS_SETAS)) return false;
   const st = getComputedStyle(el);
   return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity) > 0.05;
 }
 
-// Com um diálogo aberto (Radix: role=dialog/alertdialog) o foco não sai dele. Camada por cima de tudo sem ser
-// diálogo (player "Procurando…", canal ao vivo: um `fixed` que cobre a tela) também prende o foco — senão ele
-// ficava no botão escondido atrás dela.
-// W3 do raio-x (02/11/2026): diálogo dentro de uma tela guardada (escondida) não conta — o aviso de atualização mora no
-// rodapé do Início, que fica montado embaixo do título; contado, ele prenderia as setas numa caixa invisível.
-// W4 do raio-x (02/11/2026): diálogo FECHANDO também não conta — o Radix deixa a caixa na página com
-// data-state="closed" enquanto a animação de saída roda (120 ms na TV); contada, a seta logo depois do OK ia pra um
-// botão da caixa que está sumindo.
+// Com um diálogo ou seletor/menu aberto (Radix dialog/alertdialog ou popup/seletor customizado com
+// role="menu"/"listbox" / data-tv-popup), o foco fica PRESO dentro dele — como um ambiente próprio:
+// as setas nunca escapam pro fundo e só o Voltar/fechar devolve o foco pra página. Camada `fixed` de
+// tela cheia (player "Procurando…", canal ao vivo) também prende o foco.
 export function raiz(): ParentNode {
-  const dialogs = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"]'))
+  const popups = Array.from(document.querySelectorAll<HTMLElement>(CAMADAS_POPUP))
     .filter(d => !d.closest('[hidden]') && d.getAttribute('data-state') !== 'closed');
-  if (dialogs.length) return dialogs[dialogs.length - 1];
+  if (popups.length) return popups[popups.length - 1];
   const w = window.innerWidth, h = window.innerHeight;
   for (let el = document.elementFromPoint(w / 2, h / 2) as HTMLElement | null; el && el !== document.body; el = el.parentElement) {
     if (el.getAttribute('aria-hidden') === 'true' || getComputedStyle(el).position !== 'fixed') continue;
@@ -134,12 +165,66 @@ function candidatos(r: ParentNode = raiz()): HTMLElement[] {
     .filter(el => el.tabIndex >= 0 && visivel(el));
 }
 
-function focar(el: HTMLElement, r: ParentNode = raiz()) {
+function containerRolavel(el: HTMLElement, eixo: 'x' | 'y'): HTMLElement | null {
+  for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+    const temOverflow = eixo === 'x'
+      ? p.scrollWidth > p.clientWidth + 2
+      : p.scrollHeight > p.clientHeight + 2;
+    if (!temOverflow) continue;
+    const ov = eixo === 'x' ? getComputedStyle(p).overflowX : getComputedStyle(p).overflowY;
+    if (ov === 'auto' || ov === 'scroll') return p;
+  }
+  return null;
+}
+
+function alturaCabecalhoFixo(): number {
+  const header = document.querySelector<HTMLElement>('header');
+  if (!header) return 0;
+  const r = header.getBoundingClientRect();
+  return r.height > 0 ? Math.max(0, r.bottom) : 0;
+}
+
+function focar(el: HTMLElement, r: ParentNode = raiz(), suave = false) {
   el.focus({ preventScroll: true });
-  el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  if (window.scrollY === 0 || r !== document) return;   // diálogo ou camada por cima: a página de trás fica
-  const fundo = el.getBoundingClientRect().bottom + window.scrollY;
-  if (voltaProTopo(!!el.closest('header'), fundo, window.innerHeight)) window.scrollTo({ top: 0 });
+  const behavior: ScrollBehavior = suave ? 'smooth' : 'auto';
+  // Diálogo ou camada por cima: rola só o container interno, sem mexer na página de trás.
+  if (r !== document) {
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior });
+    return;
+  }
+  // Container vertical interno rolável (ex.: dropdown de gêneros em Procurar): rola o menu sem deslocar a página.
+  const scrollerV = containerRolavel(el, 'y');
+  if (scrollerV) {
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior });
+    return;
+  }
+  // 1) Horizontal: centraliza o item dentro da fileira/faixa rolável, sem disputar com o scroll vertical.
+  const scrollerH = containerRolavel(el, 'x');
+  if (scrollerH && typeof scrollerH.scrollTo === 'function') {
+    const er = el.getBoundingClientRect();
+    const sr = scrollerH.getBoundingClientRect();
+    const esq = er.left - sr.left + scrollerH.scrollLeft;
+    const dir = esq + er.width;
+    const alvoX = alvoRolagemHorizontal(esq, dir, scrollerH.clientWidth, scrollerH.scrollWidth - scrollerH.clientWidth);
+    if (Math.abs(alvoX - scrollerH.scrollLeft) > 2) {
+      scrollerH.scrollTo({ left: alvoX, behavior });
+    }
+  }
+  // 2) Vertical: barra do topo leva a página a 0; demais itens centralizam na área útil abaixo do header.
+  if (el.closest('header')) {
+    if (window.scrollY > 0) window.scrollTo({ top: 0, behavior });
+    return;
+  }
+  const maxY = Math.max(0, (document.documentElement?.scrollHeight || 0) - window.innerHeight);
+  if (maxY <= 0 && window.scrollY === 0) return;
+  const rect = el.getBoundingClientRect();
+  const topoNaPagina = rect.top + window.scrollY;
+  const fundoNaPagina = rect.bottom + window.scrollY;
+  const cabecalho = voltaProTopo(false, fundoNaPagina, window.innerHeight) ? 0 : alturaCabecalhoFixo();
+  const alvoY = alvoRolagemVertical(topoNaPagina, fundoNaPagina, window.innerHeight, cabecalho, maxY);
+  if (Math.abs(alvoY - window.scrollY) > 2) {
+    window.scrollTo({ top: alvoY, behavior });
+  }
 }
 
 // Cartaz aberto por último (data-tv-key): ao voltar do detalhe o foco volta nele.
@@ -240,16 +325,24 @@ function vizinho(atual: HTMLElement, dir: Dir, r: ParentNode): HTMLElement | nul
   return procurar(r);
 }
 
-function mover(dir: Dir): boolean {
+// Cliques colados / tecla segurada (< 120 ms): troca pra rolagem instantânea pra não acumular
+// animações lentas na Fire TV de 1 GB; na navegação normal desliza suave.
+const RAPIDO_MS = 120;
+let ultimoMovimentoMs = 0;
+
+function mover(dir: Dir, repeat = false): boolean {
+  const agora = Date.now();
+  const suave = !repeat && (agora - ultimoMovimentoMs >= RAPIDO_MS);
+  ultimoMovimentoMs = agora;
   const r = raiz();
   if (semFoco(r)) {
     const ini = focoInicial(r);
-    if (ini) focar(ini, r);
+    if (ini) focar(ini, r, suave);
     return !!ini;
   }
   const atual = document.activeElement as HTMLElement;
   const alvo = vizinho(atual, dir, r);
-  if (alvo) focar(alvo, r);
+  if (alvo) focar(alvo, r, suave);
   else if (dir === 'down') tentarSetinha(atual);
   return true;   // sem vizinho o foco fica onde está (e a página não rola sozinha)
 }
@@ -374,7 +467,7 @@ export function startTvNav(): () => void {
     const dir = KEY_DIR[e.key];
     if (dir) {
       if (setaDentroDoTexto(document.activeElement, dir)) return;
-      if (mover(dir)) e.preventDefault();
+      if (mover(dir, e.repeat)) e.preventDefault();
       return;
     }
     if (e.key === 'Enter') {

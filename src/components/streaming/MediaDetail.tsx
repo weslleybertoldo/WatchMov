@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useState, useCallback, useRef } from 'react';
-import { MediaSummary, getDetails, getSeasonEpisodes, getRecommendations, chaveTmdb, type TmdbDetails, type TmdbEpisodeInfo, type TmdbCollectionRef } from '@/lib/tmdb';
+import { MediaSummary, getDetails, getSeasonEpisodes, getRecommendations, chaveTmdb, duracaoMedianaEpisodios, type TmdbDetails, type TmdbEpisodeInfo, type TmdbCollectionRef } from '@/lib/tmdb';
 import { WatchItem, Season, ProgressoRemoto } from '@/types/watch';
 import { generateId } from '@/store/useWatchStore';
 import { formatRating, upcomingLabel } from '@/lib/formatters';
@@ -343,7 +343,12 @@ export default function MediaDetail({ media, store, onBack, onOpen, onOpenCollec
       mudou = true;
       merged.push({ id: generateId(), number: t.number, totalEpisodes: t.totalEpisodes, watchedEpisodes: 0, episodeDuration: t.episodeDuration, watchedList: [] });
     }
-    if (mudou) store.updateItem(liveItem.id, { seasons: merged.sort((a, b) => a.number - b.number) });
+    if (mudou) {
+      store.updateItem(liveItem.id, {
+        seasons: merged.sort((a, b) => a.number - b.number),
+        ...(liveItem.completed ? { completed: false } : {}),
+      });
+    }
   }, [details, isSeries, liveItem, store]);
 
   // Aba de episódios ao abrir a temporada: a LEMBRADA (voltou do player/da home com a
@@ -648,10 +653,12 @@ export default function MediaDetail({ media, store, onBack, onOpen, onOpenCollec
     if (rd && /^\d{4}-\d{2}/.test(rd)) return `${rd.slice(5, 7)}/${rd.slice(0, 4)}`;
     return media.year;
   })();
-  // Duração: filme = a do próprio filme; série/anime = a do episódio (TMDB só dá
-  // episode_run_time, então rotula "/ep" pra não parecer a temporada inteira).
+  // Duração: filme = a do próprio filme; série/anime = mediana real dos episódios da
+  // temporada carregada, com fallback para a duração da TMDB (sem chutar 24 min falso).
   const durationLabel = (() => {
-    const mins = isSeries ? details?.seasons?.[0]?.episodeDuration : details?.runtime;
+    const mins = isSeries
+      ? (duracaoMedianaEpisodios(seasonEps.map(e => e.runtime)) || details?.seasons?.[0]?.episodeDuration || 0)
+      : (details?.runtime || 0);
     if (!mins || mins <= 0) return null;
     const h = Math.floor(mins / 60), m = mins % 60;
     const t = h > 0 ? (m > 0 ? `${h}h${String(m).padStart(2, '0')}` : `${h}h`) : `${m}min`;

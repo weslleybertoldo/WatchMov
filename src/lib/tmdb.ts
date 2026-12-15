@@ -528,6 +528,8 @@ interface RawDetails {
   first_air_date?: string; // tv
   runtime?: number;
   episode_run_time?: number[];
+  last_episode_to_air?: { runtime?: number | null } | null;
+  next_episode_to_air?: { runtime?: number | null } | null;
   vote_average?: number;
   vote_count?: number;
   original_language?: string;
@@ -591,6 +593,31 @@ export async function getCredits(tmdbId: number, type: TmdbMediaType): Promise<T
   });
 }
 
+// Duração por episódio a partir de /tv/{id}: muitas séries modernas vêm com
+// `episode_run_time: []` na TMDB (ex.: Percy Jackson, Anéis de Poder, Stranger Things).
+// Usa os valores reais disponíveis sem nunca chutar 24 min falso.
+export function duracaoEpisodio(
+  d: Pick<RawDetails, 'episode_run_time' | 'last_episode_to_air' | 'next_episode_to_air'>,
+): number {
+  const validos = (d.episode_run_time || []).filter((n): n is number => typeof n === 'number' && n > 0);
+  if (validos.length) return Math.round(validos.reduce((a, b) => a + b, 0) / validos.length);
+  const last = d.last_episode_to_air?.runtime;
+  if (typeof last === 'number' && last > 0) return Math.round(last);
+  const next = d.next_episode_to_air?.runtime;
+  if (typeof next === 'number' && next > 0) return Math.round(next);
+  return 0;
+}
+
+// Mediana das durações reais dos episódios carregados da temporada — evita que um
+// piloto/final especial (ex.: 50 min ou 2h09) distorça o "min/ep" do cabeçalho.
+export function duracaoMedianaEpisodios(runtimes: (number | null | undefined)[]): number {
+  const validos = runtimes.filter((n): n is number => typeof n === 'number' && n > 0).sort((a, b) => a - b);
+  if (!validos.length) return 0;
+  const meio = Math.floor(validos.length / 2);
+  if (validos.length % 2 === 1) return Math.round(validos[meio]);
+  return Math.round((validos[meio - 1] + validos[meio]) / 2);
+}
+
 export async function getDetails(tmdbId: number, type: TmdbMediaType): Promise<TmdbDetails> {
   const append = type === 'movie' ? 'external_ids,release_dates' : 'external_ids,content_ratings';
   const d = await tmdbFetch<RawDetails>(`/${type}/${tmdbId}`, { append_to_response: append });
@@ -619,7 +646,7 @@ export async function getDetails(tmdbId: number, type: TmdbMediaType): Promise<T
     const col = d.belongs_to_collection;
     if (col?.id) details.collection = { id: col.id, name: nomeDaColecao(col.name || ''), posterUrl: posterUrl(col.poster_path, 'w154') };
   } else {
-    const epDur = (d.episode_run_time && d.episode_run_time[0]) || 24;
+    const epDur = duracaoEpisodio(d);
     details.seasons = (d.seasons || [])
       .filter((s) => s.season_number >= 1 && s.episode_count > 0)
       .map((s) => ({

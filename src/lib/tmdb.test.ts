@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ANIME_ROWS, ANIME_GENRES, recent, getCredits, ELENCO_MAX, getCollection, getDetails, nomeDaColecao, ordemDeLancamento, capaDeFileira } from './tmdb';
+import { ANIME_ROWS, ANIME_GENRES, recent, getCredits, ELENCO_MAX, getCollection, getDetails, nomeDaColecao, ordemDeLancamento, capaDeFileira, duracaoEpisodio, duracaoMedianaEpisodios } from './tmdb';
 import { isPrimaryGenre } from './rowFill';
 
 const ACAO = 10759, FANTASIA = 10765, COMEDIA = 35, DRAMA = 18, MISTERIO = 9648, CRIME = 80, FAMILIA = 10751;
@@ -194,5 +194,36 @@ describe('capaDeFileira', () => {
     expect(capaDeFileira('https://image.tmdb.org/t/p/w342/abc.jpg')).toBe('https://image.tmdb.org/t/p/w342/abc.jpg');
     expect(capaDeFileira('https://lh3.googleusercontent.com/w500/x.png')).toBe('https://lh3.googleusercontent.com/w500/x.png');
     expect(capaDeFileira(undefined)).toBeUndefined();
+  });
+});
+
+describe('duracaoEpisodio e duracaoMedianaEpisodios — sem chutar 24 min falso', () => {
+  it('usa episode_run_time quando vem preenchido; cai em last/next_episode_to_air; sem dados devolve 0', () => {
+    expect(duracaoEpisodio({ episode_run_time: [24] })).toBe(24);
+    expect(duracaoEpisodio({ episode_run_time: [42, 48] })).toBe(45);
+    expect(duracaoEpisodio({ episode_run_time: [], last_episode_to_air: { runtime: 48 } })).toBe(48);
+    expect(duracaoEpisodio({ episode_run_time: [], last_episode_to_air: null, next_episode_to_air: { runtime: 52 } })).toBe(52);
+    expect(duracaoEpisodio({ episode_run_time: [], last_episode_to_air: null, next_episode_to_air: null })).toBe(0);
+  });
+
+  it('calcula mediana dos episódios carregados sem distorcer por piloto/final especial', () => {
+    // Percy Jackson T1
+    expect(duracaoMedianaEpisodios([39, 44, 45, 34, 40, 33])).toBe(40);
+    // Re:Zero T1 (piloto 50 min, resto 24-25 min)
+    expect(duracaoMedianaEpisodios([50, 24, 25, 25, 25, 25])).toBe(25);
+    expect(duracaoMedianaEpisodios([undefined, null, 0])).toBe(0);
+  });
+
+  it('getDetails usa last_episode_to_air.runtime em séries sem episode_run_time (Percy Jackson)', async () => {
+    await comFetchCol({
+      id: 103540,
+      name: 'Percy Jackson e os Olimpianos',
+      episode_run_time: [],
+      last_episode_to_air: { runtime: 48 },
+      seasons: [{ season_number: 1, episode_count: 8 }],
+    }, async () => {
+      const d = await getDetails(103540, 'tv');
+      expect(d.seasons?.[0].episodeDuration).toBe(48);
+    });
   });
 });

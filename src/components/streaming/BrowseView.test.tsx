@@ -1,6 +1,29 @@
+import { useEffect, useRef } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, fireEvent, waitFor, act } from '@testing-library/react';
 import type { MediaSummary } from '@/lib/tmdb';
+
+const backHandlers: Array<{ current: () => boolean | Promise<boolean> }> = [];
+vi.mock('@/hooks/use-android-back', () => ({
+  useAndroidBackButton: (fn: () => boolean | Promise<boolean>) => {
+    const ref = useRef(fn);
+    ref.current = fn;
+    useEffect(() => {
+      backHandlers.push(ref);
+      return () => {
+        const i = backHandlers.lastIndexOf(ref);
+        if (i !== -1) backHandlers.splice(i, 1);
+      };
+    }, []);
+  },
+}));
+
+async function dispararVoltarAndroid(): Promise<boolean> {
+  for (let i = backHandlers.length - 1; i >= 0; i--) {
+    if (await backHandlers[i].current()) return true;
+  }
+  return false;
+}
 
 vi.mock('@/lib/device', () => ({ isTv: vi.fn(() => true) }));
 vi.mock('@/lib/favorites', () => ({
@@ -116,6 +139,42 @@ describe('Carregar mais na TV — foco não sobe pro topo', () => {
       const novoCard = container.querySelector<HTMLElement>('[data-grade-i="20"] [data-tv-card]');
       expect(novoCard).not.toBeNull();
       expect(document.activeElement).toBe(novoCard);
+    });
+  });
+
+  it('Voltar com seletor de Categorias aberto só minimiza o seletor; o próximo Voltar volta a página', async () => {
+    vi.mocked(discoverFilter).mockResolvedValue(pagina(1, 8));
+    const { getByRole, container } = render(<BrowseView onOpen={vi.fn()} />);
+
+    const btnCat = getByRole('button', { name: /Categorias/i });
+    fireEvent.click(btnCat);
+    expect(container.querySelector('[data-menu-filtro]')).not.toBeNull();
+
+    // Seleciona "Ação" (o menu continua aberto pra multi-seleção)
+    const btnAcao = getByRole('button', { name: 'Ação' });
+    fireEvent.click(btnAcao);
+    expect(container.querySelector('[data-menu-filtro]')).not.toBeNull();
+    expect(btnCat.textContent).toContain('Categorias (1)');
+
+    // 1º Voltar Android → consome o evento e minimiza o seletor
+    let consumido = false;
+    await act(async () => { consumido = await dispararVoltarAndroid(); });
+    expect(consumido).toBe(true);
+    await waitFor(() => {
+      expect(container.querySelector('[data-menu-filtro]')).toBeNull();
+    });
+
+    // 2º Voltar Android (seletor já minimizado) → NÃO consome, deixando a página voltar
+    let consumido2 = true;
+    await act(async () => { consumido2 = await dispararVoltarAndroid(); });
+    expect(consumido2).toBe(false);
+
+    // Reabre e fecha com Escape (teclado/PC/controle)
+    fireEvent.click(btnCat);
+    expect(container.querySelector('[data-menu-filtro]')).not.toBeNull();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => {
+      expect(container.querySelector('[data-menu-filtro]')).toBeNull();
     });
   });
 });
