@@ -13,6 +13,8 @@ import { resolverSerieFshd, FSHD_PRAZO_MS } from '@/lib/fshdApi';
 import { resolverMegaEmbed, MEGA_PRAZO_MS, type MegaResultado as ResultadoHttp } from '@/lib/megaembed';
 import { pickDefaultServer, loadFavoriteServer } from '@/lib/favoriteServer';
 import { playNative, loadNextNative, clearResumeNative, onPlayerProgress, onPlayerQuality, onPlayerWatched, onPlayerError, onPlayerNext } from '@/lib/nativePlayer';
+import { deveAceitarProgresso } from '@/lib/progressoPlayer';
+import { chaveOpcoesEpisodio, lerOpcoesServidores, salvarOpcoesServidor, atualizarOpcaoAtualServidor, serializarOpcoesServidores } from '@/lib/opcoesServidor';
 import { listExternalApps, castToExternal, type ExternalApp } from '@/lib/externalCast';
 import { enqueueDownload, removeDownload, isDownloaded, useDownloadItem, getDownloadMeta, saveDownloadMeta, movieKey, epKey } from '@/lib/downloads';
 import { downloadsNative } from '@/lib/downloader';
@@ -26,6 +28,8 @@ import { useAndroidBackButton } from '@/hooks/use-android-back';
 // Sinaliza (entre remounts) que o usuário veio do "Próximo ep" — o novo ep abre
 // no reprodutor se já tiver link capturado.
 let pendingNextInPlayer = false;
+// Sinaliza que o avanço veio especificamente de "Próximo episódio" (res.next) → começa do ZERO.
+let pendingNextReset = false;
 
 // isTrackOnly (FAIXA vs COMPLETO/MASTER) mora em @/lib/capturedList, junto com o COMPLETO
 // sintetizado e o auto-abrir — regras puras, cobertas por teste.
@@ -137,6 +141,7 @@ export default function VideoPlayer(props: VideoPlayerProps) {
   const [aviso, setAviso] = useState<string | null>(null);
   const [optProgress, setOptProgress] = useState<{ k: number; n: number; name: string; names: string[] } | null>(null);
   const lastOptRef = useRef<{ k: number; name: string } | null>(null);   // v4.61: opcao vencedora (persiste por titulo)
+  const forcedOptRef = useRef<{ providerId: string; opt: number } | null>(null);   // opção escolhida na pasta do servidor
   const resolvingRef = useRef(false);
   useEffect(() => { resolvingRef.current = resolving; });
   const resolveTriedRef = useRef<string | null>(null);   // embedUrl em que já tentou (1×/fonte por abertura)
@@ -237,6 +242,7 @@ export default function VideoPlayer(props: VideoPlayerProps) {
   });
   const provider = available.find(p => p.id === providerId) || available[0];
   const optKey = `watchmov_opt_${tmdbId ?? imdbId}_${type}_${providerId}`;
+  const epOptsKey = chaveOpcoesEpisodio(tmdbId, imdbId, type, season, episode);
   // O provedor é escolha do JS — o registro global (playbackLog) não tem como saber.
   // Zera ao fechar pra não carimbar erro de episódio BAIXADO com a fonte antiga.
   useEffect(() => { setLogProvider(open ? (providerId ?? null) : null); }, [open, providerId]);
@@ -269,7 +275,8 @@ export default function VideoPlayer(props: VideoPlayerProps) {
     // Veio do "Próximo episódio": este ep começa do ZERO. Limpa a posição salva nos
     // DOIS stores (streamCache + SharedPreferences do player) — as versões antigas
     // gravavam o tempo do ep anterior na chave deste, e a TV abria em 0:50:19.
-    if (awaitingNextRef.current) {
+    if (awaitingNextRef.current || pendingNextReset) {
+      pendingNextReset = false;
       setStreamPosition(0, tmdbId, type, season, episode);
       clearResumeNative(`${tmdbId ?? 0}:${type}:${season ?? 0}:${episode ?? 0}`);
     }
@@ -500,6 +507,11 @@ export default function VideoPlayer(props: VideoPlayerProps) {
     let t = 0;
     const iniciarWebView = () => {
       startResolver({ url: embedUrl!, referer: window.location.origin + '/', providerId, key: `${tmdbId ?? 0}:${type}:${season ?? 0}:${episode ?? 0}`, startOpt: (() => {
+        const forcada = forcedOptRef.current;
+        if (forcada && forcada.providerId === providerId && forcada.opt > 0) {
+          forcedOptRef.current = null;
+          return forcada.opt;
+        }
         // EmbedPlay: começa SEMPRE pela 1ª da lista, que agora é a BYSE quando ela existe (pedido dele 17/10/2026); a opção
         // que venceu antes neste título não vale aqui (ela falava da ordem antiga, ABYS antes da BYSE).
         if (providerId === 'embedplayapi') return undefined;
@@ -555,7 +567,12 @@ export default function VideoPlayer(props: VideoPlayerProps) {
     let handle: PluginListenerHandle | null = null;
     let alive = true;
     onResolverEvent((e: ResolverEvent) => {
-      if (e.type === 'option') { setOptProgress({ k: e.k ?? 0, n: e.n ?? 0, name: e.name ?? '', names: e.names ?? [] }); if (e.k) lastOptRef.current = { k: e.k, name: e.name ?? '' }; }
+      if (e.type === 'option') {
+        const names = e.names ?? [];
+        setOptProgress({ k: e.k ?? 0, n: e.n ?? 0, name: e.name ?? '', names });
+        if (e.k) lastOptRef.current = { k: e.k, name: e.name ?? '' };
+        if (names.length > 0) salvarOpcoesServidor(epOptsKey, providerId, names, e.k);
+      }
       else if (e.type === 'timeout') {
         setOptProgress(null);
         if (resolvingRef.current && !ownStreamRef.current) {
@@ -571,7 +588,7 @@ export default function VideoPlayer(props: VideoPlayerProps) {
       }
     })?.then(h => { if (alive) handle = h; else h.remove(); });
     return () => { alive = false; handle?.remove(); };
-  }, [open, providerId]);
+  }, [open, providerId, epOptsKey]);
 
   // Pulo automático: a fonte `de` não tem o título → tenta a próxima (Fontes 1 a 4 e a 7, na ordem da tela, dando a volta).
   // A troca NÃO vira a fonte escolhida do título (srcKey): quem escolhe é ele; o pulo só procura. Nenhuma sobrando →
@@ -616,7 +633,13 @@ export default function VideoPlayer(props: VideoPlayerProps) {
     const opcao = ownStream.option || lastOptRef.current?.name;
     registrarBusca('achou', opcao ? `opcao=${opcao.replace(/\s+/g, ' ').trim()}` : '');
     setResolving(false); stopResolver(!!ownStream.ephemeral); noteResolverResult(providerId, true); setPulo(null);
-    try { const wk = lastOptRef.current?.k; if (wk && wk > 0) localStorage.setItem(optKey, String(wk)); } catch { /* ignore */ }
+    try {
+      const wk = lastOptRef.current?.k;
+      if (wk && wk > 0) {
+        localStorage.setItem(optKey, String(wk));
+        atualizarOpcaoAtualServidor(epOptsKey, providerId, wk);
+      }
+    } catch { /* ignore */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ownStream]);
 
@@ -710,9 +733,11 @@ export default function VideoPlayer(props: VideoPlayerProps) {
       imdbId,
       // Topo do player: "6 · EmbedMovies · Blogger" (servidor de onde o link veio + o player escolhido nele).
       fonte: rotuloDaFonte(ownStream.provider || providerId, ownStream.option || lastOptRef.current?.name),
-      // Popup do botão do servidor: "Abrir servidores" + estes ("embedmovies|6 · EmbedMovies"), ✓ no atual.
+      // Popup do botão do servidor: "Abrir servidores" + estes ("embedmovies|6 · EmbedMovies"), ✓ no atual,
+      // mais as opções internas conhecidas de cada servidor com 2+ opções (pasta com ← Voltar).
       servidores: available.map(p => `${p.id}|${rotuloDaFonte(p.id)}`),
       servidorAtual: ownStream.provider || providerId,
+      servidorOpcoes: serializarOpcoesServidores(lerOpcoesServidores(epOptsKey)),
     };
     // Veio do "Próximo episódio" com o player JÁ ABERTO: entrega o link pro player
     // vivo (não abre outra Activity) — assim o espelhamento na TV não se perde.
@@ -755,11 +780,18 @@ export default function VideoPlayer(props: VideoPlayerProps) {
         else { recaptureAtRef.current = agora; reResolve(); setAviso('Aguarde, pegando um link novo…'); }
         return;
       }
-      // Escolheu outro servidor no popup do player: troca a fonte e o resolvedor pega o link dela; o (C) reabre o
-      // reprodutor na posição salva acima (pedido dele 17/10/2026: "troca de servidor e o resolvedor abre").
+      // Escolheu outro servidor (ou opção na pasta do servidor) no popup do player: troca a fonte (e força a opção,
+      // se escolhida) e o resolvedor pega o link dela; o (C) reabre o reprodutor na posição salva acima.
       if (res.serverId) {
+        const opt = res.serverOpt && res.serverOpt > 0 ? res.serverOpt : 0;
+        forcedOptRef.current = opt > 0 ? { providerId: res.serverId, opt } : null;
+        if (opt > 0) {
+          try { localStorage.setItem(`watchmov_opt_${tmdbId ?? imdbId}_${type}_${res.serverId}`, String(opt)); } catch { /* ignore */ }
+        }
         setCapturedList([]); pickSource(res.serverId); reResolve();
-        setAviso(`Aguarde, abrindo ${rotuloDaFonte(res.serverId) || 'o servidor'}…`);
+        const optNome = opt > 0 ? lerOpcoesServidores(epOptsKey)[res.serverId]?.names[opt - 1] : '';
+        const rotulo = rotuloDaFonte(res.serverId) || 'o servidor';
+        setAviso(`Aguarde, abrindo ${optNome ? `${rotulo} · ${optNome}` : rotulo}…`);
         return;
       }
       if (res.server) { goServer(); return; }                 // "Abrir servidores" → modo servidor
@@ -775,7 +807,7 @@ export default function VideoPlayer(props: VideoPlayerProps) {
       }
       // O player fechou pedindo o próximo ep. Se o JS JÁ tinha avançado (in-place que
       // não achou link), NÃO avança de novo — senão pularia um episódio.
-      if (res.next) { if (!advanced) { pendingNextInPlayer = true; onNext?.(); } return; }
+      if (res.next) { if (!advanced) { pendingNextInPlayer = true; pendingNextReset = true; onNext?.(); } return; }
       // Guarda o link atual — efêmero (/abyss/) guarda só o MODO (sem URL: o link morre com o app).
       if (res.url) { if (isEphemeralUrl(res.url)) markNativeMode(ep.tmdbId, ep.type, ep.season, ep.episode); else setChosen(res.url, ep.tmdbId, ep.type, ep.season, ep.episode); }
       onClose();   // Voltar → fecha direto (volta pro detalhe), sem placeholder
@@ -789,18 +821,26 @@ export default function VideoPlayer(props: VideoPlayerProps) {
   useEffect(() => {
     if (!open || !isNative()) return;
     let handle: { remove: () => void } | null = null;
-    onPlayerProgress?.(({ url, positionMs, durationMs }) => {
-      // Só salva se o progresso for DESTE episódio: ao avançar, o player ainda
-      // reporta a posição do ep anterior por alguns instantes enquanto o React já
-      // trocou season/episode — sem esse guard, o ep novo abria em 30/47min.
-      const cur = ownStreamRef.current?.url;
-      if (cur && url && streamKey(url) !== streamKey(cur)) return;
-      if (positionMs > 0) {
-        setStreamPosition(positionMs, tmdbId, type, season, episode, durationMs);
-        onPosicaoRef.current?.({ season, episode, positionMs, durationMs, final: false });
-      }
-    })?.then(h => { handle = h; });
-    return () => { handle?.remove(); };
+    let cancelado = false;
+    const expectedKey = `${tmdbId ?? 0}:${type}:${season ?? 0}:${episode ?? 0}`;
+    onPlayerProgress?.(({ url, positionMs, durationMs, key }) => {
+      // Só salva se o progresso for DESTE episódio com link ativo (ver deveAceitarProgresso):
+      // ao avançar, o player anterior ainda pode mandar eventos enquanto ownStream=null no ep novo.
+      if (!deveAceitarProgresso({
+        awaitingNext: awaitingNextRef.current,
+        currentUrl: ownStreamRef.current?.url,
+        expectedKey,
+        eventUrl: url,
+        eventKey: key,
+        positionMs,
+      })) return;
+      setStreamPosition(positionMs, tmdbId, type, season, episode, durationMs);
+      onPosicaoRef.current?.({ season, episode, positionMs, durationMs, final: false });
+    })?.then(h => {
+      handle = h;
+      if (cancelado) { h.remove(); handle = null; }
+    });
+    return () => { cancelado = true; handle?.remove(); };
   }, [open, tmdbId, type, season, episode]);
 
   // "Assistido" reportado pelo player nativo (botão ou faltando 1 min pro fim).
