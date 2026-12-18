@@ -68,6 +68,7 @@ public class PlayerActivity extends Activity implements MediaNotificationService
     public static final String EXTRA_FONTE = "fonte";             // "6 · EmbedMovies · Blogger" (servidor · player)
     public static final String EXTRA_SERVIDORES = "servidores";   // ["embedmovies|6 · EmbedMovies", …] (popup do servidor)
     public static final String EXTRA_SERVIDOR_ATUAL = "servidorAtual";
+    public static final String EXTRA_SERVIDOR_OPCOES = "servidorOpcoes"; // ["embedmovies|1|Blogger\tVIP Player", …]
     public static final String EXTRA_DOWNLOADED = "downloaded";   // ep tem download concluído
     public static final String EXTRA_IMDB = "imdbId";             // IMDb da série: marcas da IntroDB (18/10/2026)
     public static final String EXTRA_EPISODIOS = "episodios";     // série com o painel "Episódios" (06/11/2026)
@@ -80,6 +81,7 @@ public class PlayerActivity extends Activity implements MediaNotificationService
     public static final String RESULT_SERVER = "server";
     public static final String RESULT_RECAPTURE = "recapture";
     public static final String RESULT_SERVER_ID = "serverId";      // servidor escolhido no popup (o app troca e resolve)
+    public static final String RESULT_SERVER_OPT = "serverOpt";    // opção (1-based) escolhida na pasta do servidor
     public static final String RESULT_EPISODIO = "episodio";       // "T:E" escolhido no painel Episódios (o app abre)
     public static final String RESULT_EPISODIO_VISTO = "episodioVisto";   // …e ele já foi assistido (começa do zero)
     public static final String RESULT_WATCHED = "watched";
@@ -150,6 +152,7 @@ public class PlayerActivity extends Activity implements MediaNotificationService
     private String fonteRotulo;
     private String[] servidores;                  // popup do servidor: "id|rótulo" dos servidores do título
     private String servidorAtual;
+    private String[] servidorOpcoes;              // sublista ("pasta") de opções internas por servidor
     private android.widget.ImageButton shareBtn;   // enviar o vídeo pra outro app (WVC/VLC)
     private android.widget.ImageButton downloadBtn; // baixar o link atual (Media3/.exo x MP4)
     private boolean resultSaved = false;
@@ -158,13 +161,16 @@ public class PlayerActivity extends Activity implements MediaNotificationService
     private final android.os.Handler progressHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable progressTick = new Runnable() {
         @Override public void run() {
+            // Pediu próximo episódio: não salva nem envia progresso do ep anterior enquanto aguarda
+            // a troca (evita gravar o minuto final do ep anterior na chave do próximo no JS).
+            if (awaitingNext) return;
             // Salva a posição a cada 5s (robusto — não depende só do fechar).
             saveResume();
             // Espelhando, posição/duração são as da TV (curPosMs/curDurMs) — o player local
             // fica pausado onde o cast começou; reportar ELE deixava o episódio "na metade"
             // no app mesmo com a TV nos minutos finais (bug 03/09).
             long pos = curPosMs(), dur = curDurMs();
-            if (pos > 0) NativePlayerPlugin.reportProgress(currentUrl, pos, dur);
+            if (pos > 0) NativePlayerPlugin.reportProgress(currentUrl, pos, dur, resumeKey);
             // "Assistido" automático: quando falta ≤1 min pro fim (na TV também).
             if (!watched && !userUnwatched && dur > WATCHED_THRESHOLD_MS && pos >= dur - WATCHED_THRESHOLD_MS) setWatched(true);
             // Faltando 30 s AVANÇA pro próximo episódio (player local E espelhamento; pedido
@@ -266,6 +272,7 @@ public class PlayerActivity extends Activity implements MediaNotificationService
         fonteRotulo = getIntent().getStringExtra(EXTRA_FONTE);
         servidores = getIntent().getStringArrayExtra(EXTRA_SERVIDORES);
         servidorAtual = getIntent().getStringExtra(EXTRA_SERVIDOR_ATUAL);
+        servidorOpcoes = getIntent().getStringArrayExtra(EXTRA_SERVIDOR_OPCOES);
         long savedPos = resumeKey != null ? resumePrefs.getLong(resumeKey, 0) : 0;
         // Reabriu o título que a TV está tocando: a posição é a DA TV (o serviço seguiu lendo com o player fechado).
         // A salva é a do fechar — 25/09/2026 a TV voltou de 13:11 pra 6:51 ao reabrir.
@@ -2758,6 +2765,7 @@ public class PlayerActivity extends Activity implements MediaNotificationService
             finishWithResult(true, false); return;
         }
         awaitingNext = true;
+        progressHandler.removeCallbacks(progressTick);
         status.setText("Carregando próximo episódio…");
         status.setVisibility(View.VISIBLE);
         if (castStatusTv != null && castMode != CAST_NONE) setCastStatus("Carregando próximo episódio…");
@@ -2779,6 +2787,8 @@ public class PlayerActivity extends Activity implements MediaNotificationService
     private void stayOnEpisode() {
         autoNextPending = false;
         progressHandler.removeCallbacks(nextTimeout);
+        progressHandler.removeCallbacks(progressTick);
+        progressHandler.postDelayed(progressTick, 5000);
         if (status != null) status.setVisibility(View.GONE);
         if (castStatusTv != null && castMode != CAST_NONE) setCastStatus(castMode == CAST_CC ? "Reproduzindo no Chromecast" : "Reproduzindo na TV (DLNA)");
     }
@@ -2790,7 +2800,8 @@ public class PlayerActivity extends Activity implements MediaNotificationService
                                 final String title, final String[] nUrls, final String[] nMimes,
                                 final String[] nQualities, final boolean nHasNext, final String key,
                                 final long startMs, final boolean nOffline, final boolean nWatched,
-                                final boolean nDownloaded, final String nFonte) {
+                                final boolean nDownloaded, final String nFonte,
+                                final String[] nServidorOpcoes, final String nServidorAtual) {
         runOnUiThread(() -> {
             progressHandler.removeCallbacks(nextTimeout);
             if (!awaitingNext) return;
@@ -2820,6 +2831,8 @@ public class PlayerActivity extends Activity implements MediaNotificationService
             mMime = mime; mTitle = title;
             urls = nUrls; mimes = nMimes; qualities = nQualities;
             hasNext = nHasNext; offline = nOffline; downloaded = nDownloaded || nOffline; fonteRotulo = nFonte;
+            servidorOpcoes = nServidorOpcoes;
+            if (nServidorAtual != null && !nServidorAtual.isEmpty()) servidorAtual = nServidorAtual;
             watched = nWatched; userUnwatched = false;
             updateSourceUi(); updateWatchedUi();
             triedUrls.clear(); errorHandled = false;
@@ -2885,6 +2898,10 @@ public class PlayerActivity extends Activity implements MediaNotificationService
     private void finishWithResult(boolean next, boolean server, boolean recapture) { finishWithResult(next, server, recapture, null); }
 
     private void finishWithResult(boolean next, boolean server, boolean recapture, String serverId) {
+        finishWithResult(next, server, recapture, serverId, 0);
+    }
+
+    private void finishWithResult(boolean next, boolean server, boolean recapture, String serverId, int serverOpt) {
         saveResume();
         Intent data = new Intent();
         data.putExtra(RESULT_POSITION, curPosMs());   // espelhando = posição da TV
@@ -2893,6 +2910,7 @@ public class PlayerActivity extends Activity implements MediaNotificationService
         data.putExtra(RESULT_SERVER, server);
         data.putExtra(RESULT_RECAPTURE, recapture);
         data.putExtra(RESULT_SERVER_ID, serverId);
+        if (serverOpt > 0) data.putExtra(RESULT_SERVER_OPT, serverOpt);
         if (episodioEscolhido != null) {
             data.putExtra(RESULT_EPISODIO, episodioEscolhido);
             data.putExtra(RESULT_EPISODIO_VISTO, episodioEscolhidoVisto);
@@ -2904,18 +2922,41 @@ public class PlayerActivity extends Activity implements MediaNotificationService
         finish();
     }
 
-    // Botão do servidor (pedido dele 17/10/2026): popup com "Abrir servidores" (a aba de servidores, como antes) e os
-    // servidores do título; escolher um fecha o player e o app troca de servidor e roda o resolvedor nele (reabre aqui
-    // na mesma posição). Sem a lista (app antigo, episódio baixado) o botão abre a aba direto, como antes.
+    // Botão do servidor (pedido dele 17/10/2026) + pasta de opções internas (17/12/2026):
+    // popup com "Abrir servidores" e os servidores do título. Servidor com 2+ opções conhecidas
+    // abre a sublista com "← Voltar" e as opções (✓ na atual); clicar na atual busca de novo e
+    // clicar em outra já troca direto pra ela. Sem lista, abre a aba de servidores direto.
     private void abrirServidores() {
-        final PlayerServidores p = PlayerServidores.de(servidores, servidorAtual);
+        final PlayerServidores p = PlayerServidores.de(servidores, servidorAtual, servidorOpcoes);
         if (p.soAbrirServidores()) { finishWithResult(false, true); return; }
         new AlertDialog.Builder(this)
             .setTitle("Servidor")
             .setItems(p.nomes, (d, w) -> {
                 if (p.ids[w] == null) { finishWithResult(false, true); return; }
-                android.util.Log.i("WatchMov", "servidor: " + servidorAtual + " → " + p.ids[w]);
-                finishWithResult(false, false, false, p.ids[w]);
+                String escolhido = p.ids[w];
+                if (p.temPasta(escolhido)) {
+                    abrirOpcoesDoServidor(p, escolhido);
+                    return;
+                }
+                android.util.Log.i("WatchMov", "servidor: " + servidorAtual + " → " + escolhido);
+                finishWithResult(false, false, false, escolhido, 0);
+            })
+            .show();
+    }
+
+    private void abrirOpcoesDoServidor(final PlayerServidores p, final String serverId) {
+        final PlayerServidores.Sublista sub = p.pastaDe(serverId);
+        if (sub == null) {
+            finishWithResult(false, false, false, serverId, 0);
+            return;
+        }
+        new AlertDialog.Builder(this)
+            .setTitle(sub.titulo)
+            .setItems(sub.itens, (d, w) -> {
+                int opt = sub.indices[w];
+                if (opt == 0) { abrirServidores(); return; }
+                android.util.Log.i("WatchMov", "servidor: " + servidorAtual + " → " + serverId + " opção #" + opt);
+                finishWithResult(false, false, false, serverId, opt);
             })
             .show();
     }

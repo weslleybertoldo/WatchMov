@@ -270,7 +270,7 @@ async function cenarioRede(app, w, print) {
     const trocar = w.locator('button[title="Trocar fonte"]').first();
     await trocar.click();
     const nomes = await w.getByRole('button', { name: /^Fonte \d+/ }).allInnerTexts();
-    await trocar.click();
+    await w.keyboard.press('Escape');
     if (nomes.length < 6) throw new Error(`só ${nomes.length} fontes no menu`);
     const falhas = [];
     for (const nome of nomes) {

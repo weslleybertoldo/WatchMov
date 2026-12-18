@@ -15,7 +15,7 @@ export interface OpcoesPlayer {
   url: string; mime?: string; title?: string; startMs?: number; headers?: Record<string, string>; referer?: string;
   ua?: string; urls?: string[]; mimes?: string[]; qualities?: string[]; hasNext?: boolean; key?: string;
   watched?: boolean; offline?: boolean; downloaded?: boolean; fonte?: string; servidores?: string[];
-  servidorAtual?: string; imdbId?: string; episodios?: string;
+  servidorAtual?: string; servidorOpcoes?: string[]; imdbId?: string; episodios?: string;
 }
 /** @deprecated nome da W2; o mesmo que OpcoesPlayer. */
 export type TocarDesktop = OpcoesPlayer;
@@ -23,7 +23,7 @@ export type TocarDesktop = OpcoesPlayer;
 /** O resultado ao fechar (= PlayResult do nativePlayer.ts). */
 export interface ResultadoPlayer {
   positionMs: number; url: string; next?: boolean; server?: boolean; recapture?: boolean; watched?: boolean;
-  watchedKey?: string; serverId?: string; episodio?: string; episodioVisto?: boolean;
+  watchedKey?: string; serverId?: string; serverOpt?: number; episodio?: string; episodioVisto?: boolean;
 }
 
 /** O que a ponte pede ao player aberto (o componente preenche ao montar). */

@@ -26,12 +26,19 @@ public class NativePlayerPlugin extends Plugin {
     public void load() { instance = this; }
 
     // Chamado pela PlayerActivity a cada ~5s → JS salva a posição (robusto).
+    // `key` = tmdbId:type:season:ep do episódio tocando, pra o JS nunca gravar o tempo
+    // de um episódio na chave do próximo durante a transição.
     public static void reportProgress(String url, long positionMs, long durationMs) {
+        reportProgress(url, positionMs, durationMs, null);
+    }
+
+    public static void reportProgress(String url, long positionMs, long durationMs, String key) {
         if (instance == null || url == null) return;
         JSObject d = new JSObject();
         d.put("url", url);
         d.put("positionMs", positionMs);
         d.put("durationMs", durationMs > 0 ? durationMs : 0);
+        if (key != null) d.put("key", key);
         instance.notifyListeners("playerProgress", d);
     }
 
@@ -96,7 +103,8 @@ public class NativePlayerPlugin extends Plugin {
             MsDoJs.de(call.getData().opt("startMs")),   // getLong virava 0 com número que cabe em int (MsDoJs)
             Boolean.TRUE.equals(call.getBoolean("offline", false)),
             Boolean.TRUE.equals(call.getBoolean("watched", false)),
-            Boolean.TRUE.equals(call.getBoolean("downloaded", false)), call.getString("fonte"));
+            Boolean.TRUE.equals(call.getBoolean("downloaded", false)), call.getString("fonte"),
+            toArray(call.getArray("servidorOpcoes", null)), call.getString("servidorAtual"));
         call.resolve(new JSObject().put("ok", true));
     }
 
@@ -243,6 +251,7 @@ public class NativePlayerPlugin extends Plugin {
         intent.putExtra(PlayerActivity.EXTRA_FONTE, call.getString("fonte"));
         intent.putExtra(PlayerActivity.EXTRA_SERVIDORES, toArray(call.getArray("servidores", null)));
         intent.putExtra(PlayerActivity.EXTRA_SERVIDOR_ATUAL, call.getString("servidorAtual"));
+        intent.putExtra(PlayerActivity.EXTRA_SERVIDOR_OPCOES, toArray(call.getArray("servidorOpcoes", null)));
         intent.putExtra(PlayerActivity.EXTRA_URLS, toArray(call.getArray("urls", null)));
         intent.putExtra(PlayerActivity.EXTRA_MIMES, toArray(call.getArray("mimes", null)));
         intent.putExtra(PlayerActivity.EXTRA_QUALITIES, toArray(call.getArray("qualities", null)));
@@ -286,6 +295,8 @@ public class NativePlayerPlugin extends Plugin {
             res.put("recapture", result.getData().getBooleanExtra(PlayerActivity.RESULT_RECAPTURE, false));
             String serverId = result.getData().getStringExtra(PlayerActivity.RESULT_SERVER_ID);
             if (serverId != null) res.put("serverId", serverId);
+            int serverOpt = result.getData().getIntExtra(PlayerActivity.RESULT_SERVER_OPT, 0);
+            if (serverOpt > 0) res.put("serverOpt", serverOpt);
             String episodio = result.getData().getStringExtra(PlayerActivity.RESULT_EPISODIO);
             if (episodio != null) {   // "T:E" escolhido no painel Episódios (+ se já foi assistido: começa do zero)
                 res.put("episodio", episodio);

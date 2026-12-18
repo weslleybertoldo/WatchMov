@@ -2,12 +2,13 @@ import { registerPlugin, Capacitor, type PluginListenerHandle } from '@capacitor
 import { applyTvPosition } from '@/lib/streamCache';
 import { desktop, temCaptura } from '@/lib/desktop';
 
-interface PlayOpts { url: string; referer?: string; ua?: string; mime?: string; title?: string; startMs?: number; urls?: string[]; mimes?: string[]; qualities?: string[]; hasNext?: boolean; key?: string; watched?: boolean; offline?: boolean; downloaded?: boolean; headers?: Record<string, string>; fonte?: string; servidores?: string[]; servidorAtual?: string; imdbId?: string; episodios?: string }
+interface PlayOpts { url: string; referer?: string; ua?: string; mime?: string; title?: string; startMs?: number; urls?: string[]; mimes?: string[]; qualities?: string[]; hasNext?: boolean; key?: string; watched?: boolean; offline?: boolean; downloaded?: boolean; headers?: Record<string, string>; fonte?: string; servidores?: string[]; servidorAtual?: string; servidorOpcoes?: string[]; imdbId?: string; episodios?: string }
 // `watchedKey` = de QUAL episódio o `watched` fala (tmdbId:type:season:ep). O player
 // troca de episódio sem recriar a Activity, então o estado final do "assistido" pode
 // ser de um ep diferente do que abriu o player. APK antigo não manda → undefined.
 // `episodio` = "T:E" escolhido no painel Episódios do player (06/11/2026): o player fechou pra o app abrir esse.
-interface PlayResult { positionMs: number; url?: string; next?: boolean; server?: boolean; recapture?: boolean; watched?: boolean; watchedKey?: string; serverId?: string; episodio?: string; episodioVisto?: boolean }
+// `serverOpt` = opção (1-based) escolhida na pasta interna do servidor (17/12/2026).
+interface PlayResult { positionMs: number; url?: string; next?: boolean; server?: boolean; recapture?: boolean; watched?: boolean; watchedKey?: string; serverId?: string; serverOpt?: number; episodio?: string; episodioVisto?: boolean }
 
 interface NativePlayerPlugin {
   play(opts: PlayOpts): Promise<PlayResult>;
@@ -22,7 +23,7 @@ interface NativePlayerPlugin {
   remoteKey(opts: { key: TeclaDoPlayer }): Promise<{ handled: boolean }>;
   remoteState(): Promise<EstadoDoPlayer>;
   addListener(event: 'playerNext', cb: () => void): Promise<PluginListenerHandle>;
-  addListener(event: 'playerProgress', cb: (d: { url: string; positionMs: number; durationMs?: number }) => void): Promise<PluginListenerHandle>;
+  addListener(event: 'playerProgress', cb: (d: { url: string; positionMs: number; durationMs?: number; key?: string }) => void): Promise<PluginListenerHandle>;
   addListener(event: 'playerQuality', cb: (d: { url: string; quality: string }) => void): Promise<PluginListenerHandle>;
   addListener(event: 'playerWatched', cb: (d: { watched: boolean; key?: string }) => void): Promise<PluginListenerHandle>;
   addListener(event: 'playerError', cb: (d: PlayerErrorEvent) => void): Promise<PluginListenerHandle>;
@@ -64,7 +65,7 @@ export function ackAppExits(ts: number): void {
 
 // Progresso periódico do player nativo (a cada ~5s) — salva a posição de forma
 // robusta (não depende de o ExoPlayer devolver o result ao fechar).
-export function onPlayerProgress(cb: (d: { url: string; positionMs: number; durationMs?: number }) => void): Promise<PluginListenerHandle> | null {
+export function onPlayerProgress(cb: (d: { url: string; positionMs: number; durationMs?: number; key?: string }) => void): Promise<PluginListenerHandle> | null {
   if (!temCaptura()) return null;
   return NativePlayer.addListener('playerProgress', cb);
 }

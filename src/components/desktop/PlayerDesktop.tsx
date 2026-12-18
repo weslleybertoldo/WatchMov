@@ -15,6 +15,7 @@ import {
 import { chaveDoDownload, desktop, type EstadoTvDesktop, type TvDesktop } from '@/lib/desktop';
 import { enqueueDownload, useDownloadItem } from '@/lib/downloads';
 import { qualidadeDaImagem } from '@/lib/qualidade';
+import { parsearOpcoesServidores } from '@/lib/opcoesServidor';
 import type { SerieDoPlayer } from '@/lib/episodiosPlayer';
 import {
   cabecalhosDaReproducao, ehHls, loaderPeloApp, type OpcoesPlayer, type PropsPlayerDesktop, type ResultadoPlayer,
@@ -28,7 +29,7 @@ import {
   type AcaoDaTecla, type EpisodioDaLista, type Marcas,
 } from '@/lib/playerDesktopRegras';
 
-type Painel = null | 'ajustes' | 'qualidade' | 'audio' | 'legenda' | 'links' | 'servidor' | 'episodios' | 'transmitir';
+type Painel = null | 'ajustes' | 'qualidade' | 'audio' | 'legenda' | 'links' | 'servidor' | 'servidor-opcoes' | 'episodios' | 'transmitir';
 interface Faixa { indice: number; rotulo: string }
 interface Falha { code: number; name: string; cause: string; httpCode?: number }
 
@@ -224,7 +225,7 @@ export function PlayerDesktop({ opts, emitir, temOuvinte, controle, aoFechar }: 
     if (typeof e.volume === 'number') setVolume(e.volume / 100);
     if (e.posicaoMs > 0 && Date.now() - tvProgressoRef.current > 5_000) {
       tvProgressoRef.current = Date.now();
-      emitir('playerProgress', { url: linkRef.current.url, positionMs: e.posicaoMs, durationMs: e.duracaoMs || undefined });
+      emitir('playerProgress', { url: linkRef.current.url, positionMs: e.posicaoMs, durationMs: e.duracaoMs || undefined, key: epRef.current.key });
     }
     if (e.duracaoMs > 120_000 && e.duracaoMs - e.posicaoMs <= 60_000 && !assistidoRef.current && !desmarcouRef.current) marcarAssistido(true);
   }
@@ -255,12 +256,13 @@ export function PlayerDesktop({ opts, emitir, temOuvinte, controle, aoFechar }: 
   }
 
   function emitirProgresso() {
+    if (aguardandoRef.current) return;
     const v = videoRef.current;
     if (!v) return;
     const positionMs = posicaoDe(v);
     if (positionMs <= 0) return;
     const d = duracaoDe(v);
-    emitir('playerProgress', { url: linkRef.current.url, positionMs, durationMs: d ? Math.round(d) : undefined });
+    emitir('playerProgress', { url: linkRef.current.url, positionMs, durationMs: d ? Math.round(d) : undefined, key: epRef.current.key });
   }
 
   function emitirQualidade() {
@@ -465,7 +467,7 @@ export function PlayerDesktop({ opts, emitir, temOuvinte, controle, aoFechar }: 
     const positionMs = naTv ? tvEstadoRef.current?.posicaoMs ?? 0 : posicaoAtual();
     if (naTv) {   // fechou o player transmitindo: a TV para (o PC é quem serve o vídeo pra ela)
       tvRef.current = null;
-      if (positionMs > 0) emitir('playerProgress', { url: linkRef.current.url, positionMs, durationMs: tvEstadoRef.current?.duracaoMs || undefined });
+      if (positionMs > 0) emitir('playerProgress', { url: linkRef.current.url, positionMs, durationMs: tvEstadoRef.current?.duracaoMs || undefined, key: epRef.current.key });
       void desktop?.cast?.parar();
     } else if (jaTocouRef.current && positionMs > 0) emitirProgresso();
     fechadoRef.current = true;
@@ -695,7 +697,8 @@ export function PlayerDesktop({ opts, emitir, temOuvinte, controle, aoFechar }: 
 
   function botaoServidor() {
     if (!servidoresDoPlayer(epRef.current.servidores).length) { fechar({ server: true }); return; }
-    mudarPainel(painelRef.current === 'servidor' ? null : 'servidor');
+    const aberto = painelRef.current === 'servidor' || painelRef.current === 'servidor-opcoes';
+    mudarPainel(aberto ? null : 'servidor');
   }
 
   function escolherLink(i: number) {
@@ -868,8 +871,10 @@ export function PlayerDesktop({ opts, emitir, temOuvinte, controle, aoFechar }: 
 
   // ── tela ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+  const [servidorPasta, setServidorPasta] = useState<{ id: string; rotulo: string } | null>(null);
   const serie = useMemo(() => serieDoPlayer(ep.episodios), [ep.episodios]);
   const servidores = useMemo(() => servidoresDoPlayer(ep.servidores), [ep.servidores]);
+  const opcoesServidores = useMemo(() => parsearOpcoesServidores(ep.servidorOpcoes), [ep.servidorOpcoes]);
   const epAtual = episodioDaChave(ep.key);
   const urls = ep.urls ?? [];
   const pct = durMs > 0 ? Math.min(100, (posMs / durMs) * 100) : 0;
@@ -1015,7 +1020,7 @@ export function PlayerDesktop({ opts, emitir, temOuvinte, controle, aoFechar }: 
             </BotaoIcone>
           )}
           {!aoVivo && ep.key && (
-            <BotaoIcone rotulo="Servidor" acao="servidor" ativo={painel === 'servidor'} onClick={botaoServidor}><Server className="h-5 w-5" /></BotaoIcone>
+            <BotaoIcone rotulo="Servidor" acao="servidor" ativo={painel === 'servidor' || painel === 'servidor-opcoes'} onClick={botaoServidor}><Server className="h-5 w-5" /></BotaoIcone>
           )}
           {ep.hasNext && (
             <BotaoIcone rotulo="Próximo episódio (N)" acao="proximo" onClick={botaoProximo}><SkipForward className="h-5 w-5" /></BotaoIcone>
@@ -1025,7 +1030,7 @@ export function PlayerDesktop({ opts, emitir, temOuvinte, controle, aoFechar }: 
               <Cast className={`h-5 w-5 ${tv ? 'text-violet-400' : ''}`} />
             </BotaoIcone>
           )}
-          <BotaoIcone rotulo="Ajustes" acao="ajustes" ativo={painel !== null && painel !== 'episodios' && painel !== 'servidor' && painel !== 'transmitir'} onClick={() => mudarPainel(painel ? null : 'ajustes')}>
+          <BotaoIcone rotulo="Ajustes" acao="ajustes" ativo={painel !== null && painel !== 'episodios' && painel !== 'servidor' && painel !== 'servidor-opcoes' && painel !== 'transmitir'} onClick={() => mudarPainel(painel ? null : 'ajustes')}>
             <Settings className="h-5 w-5" />
           </BotaoIcone>
           <BotaoIcone rotulo={telaCheia ? 'Sair da tela cheia (F)' : 'Tela cheia (F)'} acao="tela-cheia" onClick={alternarTelaCheia}>
@@ -1073,8 +1078,35 @@ export function PlayerDesktop({ opts, emitir, temOuvinte, controle, aoFechar }: 
       {painel === 'servidor' && (
         <Caixa titulo="Servidor" aoFechar={() => mudarPainel(null)}>
           <Linha rotulo="Abrir servidores" acao="abrir-servidores" onClick={() => fechar({ server: true })} />
-          {servidores.map((s) => (
-            <Linha key={s.id} rotulo={s.rotulo} marcado={s.id === ep.servidorAtual} acao={`servidor-${s.id}`} onClick={() => fechar({ serverId: s.id })} />
+          {servidores.map((s) => {
+            const temPasta = (opcoesServidores[s.id]?.names.length ?? 0) >= 2;
+            return (
+              <Linha
+                key={s.id}
+                rotulo={s.rotulo}
+                marcado={s.id === ep.servidorAtual}
+                seta={temPasta}
+                acao={`servidor-${s.id}`}
+                onClick={() => {
+                  if (temPasta) { setServidorPasta(s); mudarPainel('servidor-opcoes'); }
+                  else fechar({ serverId: s.id });
+                }}
+              />
+            );
+          })}
+        </Caixa>
+      )}
+      {painel === 'servidor-opcoes' && servidorPasta && opcoesServidores[servidorPasta.id] && (
+        <Caixa titulo={servidorPasta.rotulo} voltar={() => mudarPainel('servidor')} aoFechar={() => mudarPainel(null)}>
+          <Linha rotulo="← Voltar" acao="voltar-servidores" onClick={() => mudarPainel('servidor')} />
+          {opcoesServidores[servidorPasta.id].names.map((nome, i) => (
+            <Linha
+              key={`${i}-${nome}`}
+              rotulo={nome}
+              marcado={servidorPasta.id === ep.servidorAtual && opcoesServidores[servidorPasta.id].atual === i + 1}
+              acao={`servidor-opcao-${i + 1}`}
+              onClick={() => fechar({ serverId: servidorPasta.id, serverOpt: i + 1 })}
+            />
           ))}
         </Caixa>
       )}
