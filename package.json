@@ -1,7 +1,7 @@
 {
   "name": "watch-movies",
   "private": true,
-  "version": "5.41",
+  "version": "5.42",
   "type": "module",
   "engines": {
     "node": ">=22"
