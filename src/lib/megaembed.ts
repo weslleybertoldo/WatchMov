@@ -19,6 +19,7 @@ export const MIME_MP4 = 'video/mp4';
 export interface OpcaoMega { file: string; type: string; label: string; noReferrer?: boolean }
 export interface Dimensoes { w: number; h: number }
 export interface AlvoMega { tmdbId: number; type: 'movie' | 'tv'; season?: number; episode?: number; episodioAbsoluto?: number }
+export interface IdentidadeMega { tmdbId: number | null; type: 'movie' | 'tv' | null }
 
 export type MegaResultado =
   | { tipo: 'achou'; links: SniffResult[] }
@@ -71,6 +72,27 @@ export function episodioDaPagina(html: string): { s: number; e: number } | null 
   const mt = /<title[^>]*>[^<]*\bT(\d+)E(\d+)\b/i.exec(html);
   if (mt) return { s: Number(mt[1]), e: Number(mt[2]) };
   return null;
+}
+
+// Identidade do título que o MegaEmbed realmente serviu (21/12/2026): em alguns TMDB IDs (principalmente IDs baixos
+// como 693 "Entrando numa Fria Maior Ainda" ou 1597 "Entrando numa Fria"), o servidor casa um ID interno do catálogo
+// deles e devolve outro título (ex.: 693 → Maligno tmdbId=619778; 1597 → Dias Perfeitos tmdbId=294371); em outros
+// (ex.: 157336 "Interestelar"), há colisão entre TMDB de filme e TMDB de série e vem uma série (`mediaType="tv"`).
+export function identidadeDaPagina(html: string): IdentidadeMega {
+  const mIds = /\bids\s*:\s*\{[^}]*["']tmdb["']\s*:\s*["']?(\d+)["']?/i.exec(html);
+  const mVar = /\btmdbId\s*=\s*["']?(\d+)["']?/i.exec(html);
+  const tmdbRaw = mIds?.[1] ?? mVar?.[1];
+  const tmdbId = tmdbRaw ? Number(tmdbRaw) : null;
+
+  const mType = /\bmediaType\s*=\s*["'](movie|tv|serie|series|filme)["']/i.exec(html);
+  let type: 'movie' | 'tv' | null = null;
+  if (mType) {
+    const v = mType[1].toLowerCase();
+    type = v === 'movie' || v === 'filme' ? 'movie' : 'tv';
+  } else if (episodioDaPagina(html)) {
+    type = 'tv';
+  }
+  return { tmdbId, type };
 }
 
 // Servidores de vídeo da página (`MEGAEMBED_PROXIES = [{url, weight}]`, visto 08/11/2026): o link de cada opção vem com UM
@@ -219,6 +241,13 @@ async function resolverMegaEmbedUma(alvo: AlvoMega, sinal: { cancelado: boolean 
   if (pagina.status === 404) return { tipo: 'nao-tem', motivo: 'f7-404' };
   if (paginaRestrita(html)) return { tipo: 'nao-tem', motivo: 'f7-restrito' };   // vem com 403 (emulador, 20/10/2026)
   if (pagina.status !== 200) return { tipo: 'webview', motivo: `pagina-${pagina.status}` };
+  const ident = identidadeDaPagina(html);
+  if (ident.tmdbId !== null && ident.tmdbId !== alvo.tmdbId) {
+    return { tipo: 'nao-tem', motivo: `f7-titulo-errado pediu=${alvo.tmdbId} veio=${ident.tmdbId}` };
+  }
+  if (ident.type !== null && ident.type !== alvo.type) {
+    return { tipo: 'nao-tem', motivo: `f7-tipo-errado pediu=${alvo.type} veio=${ident.type}` };
+  }
   if (alvo.type === 'tv') {
     const ep = episodioDaPagina(html);
     const sPed = alvo.season ?? 1, ePed = alvo.episode ?? 1;
@@ -259,7 +288,11 @@ export async function resolverMegaEmbed(alvo: AlvoMega, sinal: { cancelado: bool
   // todos os episódios na T1 (`/embed/31910/1/163`) em vez de `/embed/31910/8/163`. A guarda `episodioDaPagina`
   // continua exigindo T1E163 real, então catálogos que caem em T1E1 continuam rejeitados.
   const abs = alvo.episodioAbsoluto;
-  if (alvo.type === 'tv' && primeiro.tipo === 'nao-tem' && abs && abs > 0 && (alvo.season ?? 1) > 1) {
+  if (
+    alvo.type === 'tv' && primeiro.tipo === 'nao-tem'
+    && !primeiro.motivo.startsWith('f7-titulo-errado') && !primeiro.motivo.startsWith('f7-tipo-errado')
+    && abs && abs > 0 && (alvo.season ?? 1) > 1
+  ) {
     const plano = await resolverMegaEmbedUma({ tmdbId: alvo.tmdbId, type: 'tv', season: 1, episode: abs }, sinal);
     if (plano.tipo === 'achou') return plano;
   }
