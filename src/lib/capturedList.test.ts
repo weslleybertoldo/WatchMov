@@ -20,6 +20,11 @@ describe('link EFÊMERO (/abyss/ da página oculta, 15/09/2026)', () => {
     expect(isEphemeralUrl('https://wbtqi2taq32.sssrr.org/sora/1165877930/aXlyYjV4d1FwWGNaQ3lr')).toBe(true);
     expect(isEphemeralUrl('https://storage.googleapis.com/mediastorage/1797271828957/y5vwzfftxn/4454374723.mp4')).toBe(true);
     expect(isEphemeralUrl('https://cdn.x/filmes/sora/trailer.mp4')).toBe(false);
+    // 21/12/2026: links de anúncio VAST (servetraff / agl004) salvos no cache antes do fix não reabrem
+    expect(isEphemeralUrl('https://cdn.servetraff.com/files2204/410/1866/28289/IMG_2024.mp4')).toBe(true);
+    expect(isEphemeralUrl('https://cdn77.srv224.com/ee314b03.js')).toBe(true);
+    expect(isEphemeralUrl('https://s2.agl004.fun/vast/ad.mp4')).toBe(true);
+    expect(isEphemeralUrl('https://cdn21.example.com/content/stream/agl/mb_br_1920x1080_ne.mp4')).toBe(true);
   });
   it('addStreams NUNCA persiste link efêmero (pela flag ou pela URL)', () => {
     localStorage.clear();

@@ -10,6 +10,7 @@ const BLOQUEADOS = [
   'exoclick.', 'trafficjunky.', 'mgid.', 'revcontent.', 'outbrain.', 'taboola.',
   'redgarto.', 'blacked.com', 'masonry.blacked', 'clickadu.', 'adsterra.',
   'monetag.', 'galaksion.', 'trafficstars.', 'eroadvertising.', 'vast.', 'agl004.',
+  'servetraff.', 'srv224.',
 ];
 // Caminho de criativo de anúncio, mesmo em CDN neutra (= AD_PATHS).
 const CAMINHOS_DE_ANUNCIO = ['/gambling/', '/interstitial/', '/notifications/', '/creatives/', '/adasset'];

@@ -58,7 +58,9 @@ public class StreamSnifferPlugin extends Plugin {
         "redgarto.", "blacked.com", "masonry.blacked", "clickadu.", "adsterra.",
         "monetag.", "galaksion.", "trafficstars.", "eroadvertising.", "vast.",
         // 14/12/2026: pré-roll VAST do VIP Player (embedplayer2.xyz, Fonte 1) sequestrava o sniffer antes do filme real
-        "agl004."
+        "agl004.",
+        // 21/12/2026: pré-roll VAST (servetraff.com / cdn.servetraff.com) e banners (srv224.com) na embedplay.site (Fonte 2)
+        "servetraff.", "srv224."
     };
 
     // Paths típicos de criativo de anúncio (mesmo em CDN "neutra"): nunca é o conteúdo.

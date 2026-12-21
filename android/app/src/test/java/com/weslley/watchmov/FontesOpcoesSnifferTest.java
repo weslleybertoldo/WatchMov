@@ -17,6 +17,18 @@ public class FontesOpcoesSnifferTest {
     }
 
     @Test
+    public void bloqueiaVastServetraffEBannersSrv224DaFonte2MantendoVideoReal() {
+        assertTrue(StreamSnifferPlugin.isBlockedHost("https://servetraff.com/ziY2tueXqgiw"));
+        assertTrue(StreamSnifferPlugin.isBlockedHost("https://cdn.servetraff.com/files2204/410/1866/28289/IMG_2024.mp4"));
+        assertTrue(StreamSnifferPlugin.shouldBlockResource("https://cdn.servetraff.com/files2204/410/1866/28289/IMG_2024.mp4"));
+        assertFalse(StreamSnifferPlugin.looksLikeVideo("https://cdn.servetraff.com/files2204/410/1866/28289/IMG_2024.mp4"));
+        assertTrue(StreamSnifferPlugin.isBlockedHost("https://cdn77.srv224.com/ee314b03.js"));
+        assertTrue(StreamSnifferPlugin.shouldBlockResource("https://cdn77.srv224.com/ee314b03.js"));
+        assertFalse(StreamSnifferPlugin.isBlockedHost("https://edge1-frankfurt-sprintcdn.owphbf24.com/hls2/04/12662/master.m3u8"));
+        assertTrue(StreamSnifferPlugin.looksLikeVideo("https://edge1-frankfurt-sprintcdn.owphbf24.com/hls2/04/12662/master.m3u8"));
+    }
+
+    @Test
     public void hookServerListFontes56CiclaTodasOpcoesComWmOptK() {
         String html = "<html><body><script>function renderServerList(){}</script><div id=\"serverList\"></div></body></html>";
         String preparado = StreamSnifferPlugin.preparaHtmlVerificacao(html);

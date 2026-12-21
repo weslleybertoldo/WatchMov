@@ -44,7 +44,7 @@ export const usesAbys = (providerId?: string) => !!providerId && ABYS_PROVIDERS.
 // 04/11/2026: Fontes 5 (superflix) e 6 (warezcdn) passam pela validação da Cloudflare antes do player → 90 s.
 export function budgetFor(providerId: string): number { return usesAbys(providerId) || providerId === 'pomfy' || providerId === 'superflix' || providerId === 'warezcdn' ? RESOLVER_BUDGET_ABYS_MS : RESOLVER_BUDGET_MS; }
 // Iframes de player em que é preciso CLICAR (opção/gate) → frame-hop (só no fallback sem injeção).
-export const HOP_HOSTS = ['playerflix.ink', 'embedplay.one', 'embedplay.vip', 'f7hyg4q.org'];
+export const HOP_HOSTS = ['playerflix.ink', 'embedplay.one', 'embedplay.vip', 'embedplay.site', 'f7hyg4q.org'];
 // Ordem importa: 1 clique por tick e no máximo 1 por seletor por página. "text:" = por texto.
 const STEPS_TAIL = [
   '#optionList .option', '.option',      // playerflix (1ª = Blogger)
@@ -91,7 +91,7 @@ export const DEAD_TEXTS = ['Video not found or deleted'];
 // NÃO chamar fireload(): a própria página já chama no ready, e a 2ª chamada fazia um 2º POST /layer/ com a mesma
 // assinatura de uso único (403, A Odisseia na Fonte 6).
 const PLAY_MUTED = "if(!window.__wmNoPlay){"
-  + "document.querySelectorAll('video').forEach(function(v){try{v.muted=true;v.volume=0;if(v.paused){var p=v.play();if(p&&p.catch)p.catch(function(){});}}catch(_){}});"
+  + "document.querySelectorAll('video').forEach(function(v){try{if(v.id==='ad_vast_video')return;v.muted=true;v.volume=0;if(v.paused){var p=v.play();if(p&&p.catch)p.catch(function(){});}}catch(_){}});"
   + "try{if(window.jwplayer&&typeof window.jwplayer==='function'){var jw=window.jwplayer();if(jw&&typeof jw.play==='function'){var st=typeof jw.getState==='function'?jw.getState():'';if(st!=='playing'&&st!=='buffering'){if(typeof jw.setMute==='function')jw.setMute(true);jw.play();}}}}catch(_){}"
   + "};";
 
@@ -142,6 +142,14 @@ export function buildInjectScript(steps: string[] = CLICK_STEPS, extra = ''): st
 export function buildOptionCycleScript(steps: string[] = CLICK_STEPS): string {
   const list = JSON.stringify(steps);
   return '(function(){try{if(/cloudflare\\.com$/i.test(location.hostname)||window.__wmInj)return;window.__wmInj=1;var K=__OPT_K__;window.__wmOptK=K;var STEPS=' + list + ';var done={};var reported=false;'
+    // 21/12/2026 (Fonte 2 — embedplay.site): o site adicionou um pré-roll VAST (window.AdOverlay + #ad_vast_video)
+    // que dispara vídeo de anúncio (servetraff.com) e segura a montagem do iframe real (setReady) até o anúncio acabar.
+    // Neutraliza window.AdOverlay (tanto no document-start quanto se já existir) para montar o player real na hora,
+    // mesmo se o domínio do VAST mudar no futuro.
+    + "var _adSid=0,_adNoop={start:function(){return{showAd:false,session:++_adSid}},isCurrent:function(s){return s===_adSid},setReady:function(fn){if(typeof fn==='function')fn()},cancel:function(){_adSid++},abortCurrent:function(){}};"
+    + "var _isAdOv=function(v){return !!(v&&typeof v.start==='function'&&typeof v.setReady==='function');};"
+    + "try{var _adCur=window.AdOverlay;if(_isAdOv(_adCur)){try{_adCur.cancel&&_adCur.cancel()}catch(_){}_adCur=_adNoop;}"
+    + "Object.defineProperty(window,'AdOverlay',{configurable:true,get:function(){return _adCur;},set:function(v){_adCur=_isAdOv(v)?_adNoop:v;}});}catch(_){if(_isAdOv(window.AdOverlay))window.AdOverlay=_adNoop;}"
     // 20/10/2026 (emulador): na página do FS/HD o console.log da página principal não chega ao app (some antes do
     // onConsoleMessage — testado com log manual), só o de iframes. Os recados WMOPT vão por um iframe em branco
     // criado na hora (mesma origem); se não der (ou na verificação Turnstile, onde iframe extra quebra postMessage), pelo console da própria página.
