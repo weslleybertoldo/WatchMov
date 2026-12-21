@@ -15,7 +15,7 @@ vi.mock('@capacitor/core', () => ({
 }));
 
 import {
-  urlMegaEmbed, opcoesDaPagina, paginaRestrita, episodioDaPagina, resolucaoDoMaster, dimensoesDoMp4, base64ParaBytes, ordenarPorQualidade, rotuloDe,
+  urlMegaEmbed, opcoesDaPagina, paginaRestrita, episodioDaPagina, identidadeDaPagina, resolucaoDoMaster, dimensoesDoMp4, base64ParaBytes, ordenarPorQualidade, rotuloDe,
   resolverMegaEmbed, MEGA_REFERER, MIME_HLS, MIME_MP4, MEGA_BYTES_MP4, servidoresDaPagina, noServidor,
 } from './megaembed';
 import { PROVIDERS, PROVIDER_HOSTS, rotuloDaFonte } from './players';
@@ -372,5 +372,75 @@ describe('episodioDaPagina / proteção contra fallback pro T1E1 (22/11/2026)', 
     };
     const r2 = await resolverMegaEmbed({ tmdbId: 37854, type: 'tv', season: 2, episode: 62, episodioAbsoluto: 62 });
     expect(r2.tipo).toBe('nao-tem');
+  });
+});
+
+describe('identidadeDaPagina / proteção contra filme ou tipo errado na Fonte 7 (21/12/2026)', () => {
+  const pagMeta = (opts: { title?: string; idsTmdb?: number | string; varTmdb?: number | string; mediaType?: string; s?: number; e?: number; sources?: unknown[] }) => {
+    const s = opts.s != null ? `var season = ${opts.s};` : 'var season = null;';
+    const e = opts.e != null ? `var episode = ${opts.e};` : 'var episode = null;';
+    const ids = opts.idsTmdb != null ? `ids: {"tmdb":"${opts.idsTmdb}"},` : '';
+    const vId = opts.varTmdb != null ? `var tmdbId = ${typeof opts.varTmdb === 'string' ? `"${opts.varTmdb}"` : opts.varTmdb};` : '';
+    const mt = opts.mediaType != null ? `var mediaType = "${opts.mediaType}";` : '';
+    const src = JSON.stringify(opts.sources ?? [{ file: HLS808, type: 'hls', label: 'Opção 1' }]);
+    return `<html><head><title>${opts.title ?? 'Filme'}</title></head><body><script type="module">const cfg={${ids}title:"x"};</script><script type="module">var sources = ${src}; ${vId} ${s} ${e} ${mt}</script></body></html>`;
+  };
+
+  it('lê tmdbId e mediaType (ou fallback de episódio) da página real do MegaEmbed', () => {
+    expect(identidadeDaPagina(pagMeta({ title: 'Maligno', idsTmdb: 619778, varTmdb: 619778, mediaType: 'movie' })))
+      .toEqual({ tmdbId: 619778, type: 'movie' });
+    expect(identidadeDaPagina(pagMeta({ title: 'Hometown Homicide - T1E1', idsTmdb: '157336', varTmdb: '157336', mediaType: 'tv', s: 1, e: 1 })))
+      .toEqual({ tmdbId: 157336, type: 'tv' });
+    expect(identidadeDaPagina('<html><head><title>Série - T1E1</title></head></html>'))
+      .toEqual({ tmdbId: null, type: 'tv' });
+    expect(identidadeDaPagina(pagina(ULTIMATO)))
+      .toEqual({ tmdbId: null, type: null });
+  });
+
+  it('pediu filme 693 (Entrando numa Fria Maior Ainda) mas veio Maligno (619778) → f7-titulo-errado sem testar links', async () => {
+    rotas = p => (p.url === 'https://megaembed.com/embed/693'
+      ? { status: 200, data: pagMeta({ title: 'Maligno', idsTmdb: 619778, varTmdb: 619778, mediaType: 'movie' }) }
+      : { status: 200, data: MASTER(1280, 720) });
+    const r = await resolverMegaEmbed({ tmdbId: 693, type: 'movie' });
+    expect(r).toEqual({ tipo: 'nao-tem', motivo: 'f7-titulo-errado pediu=693 veio=619778' });
+    expect(pedidos.filter(p => p.url === HLS808)).toHaveLength(0);
+  });
+
+  it('pediu filme 1597 (Entrando numa Fria) mas veio série Dias Perfeitos (294371) → f7-titulo-errado', async () => {
+    rotas = p => (p.url === 'https://megaembed.com/embed/1597'
+      ? { status: 200, data: pagMeta({ title: 'Dias Perfeitos - T1E1', idsTmdb: 294371, varTmdb: 294371, mediaType: 'tv', s: 1, e: 1 }) }
+      : { status: 200, data: MASTER(1280, 720) });
+    const r = await resolverMegaEmbed({ tmdbId: 1597, type: 'movie' });
+    expect(r).toEqual({ tipo: 'nao-tem', motivo: 'f7-titulo-errado pediu=1597 veio=294371' });
+  });
+
+  it('pediu filme 157336 (Interestelar) mas veio série com o mesmo TMDB ID → f7-tipo-errado', async () => {
+    rotas = p => (p.url === 'https://megaembed.com/embed/157336'
+      ? { status: 200, data: pagMeta({ title: 'Hometown Homicide - T1E1', idsTmdb: '157336', varTmdb: '157336', mediaType: 'tv', s: 1, e: 1 }) }
+      : { status: 200, data: MASTER(1280, 720) });
+    const r = await resolverMegaEmbed({ tmdbId: 157336, type: 'movie' });
+    expect(r).toEqual({ tipo: 'nao-tem', motivo: 'f7-tipo-errado pediu=movie veio=tv' });
+    expect(pedidos.filter(p => p.url === HLS808)).toHaveLength(0);
+  });
+
+  it('pediu série mas veio filme com o mesmo TMDB ID → f7-tipo-errado (sem tentar fallback plano de anime)', async () => {
+    rotas = p => (p.url === 'https://megaembed.com/embed/550/2/20'
+      ? { status: 200, data: pagMeta({ title: 'Clube da Luta', idsTmdb: '550', varTmdb: '550', mediaType: 'movie' }) }
+      : { status: 200, data: MASTER(1280, 720) });
+    const r = await resolverMegaEmbed({ tmdbId: 550, type: 'tv', season: 2, episode: 20, episodioAbsoluto: 20 });
+    expect(r).toEqual({ tipo: 'nao-tem', motivo: 'f7-tipo-errado pediu=tv veio=movie' });
+    expect(pedidos.filter(p => p.url.includes('/embed/550/1/20'))).toHaveLength(0);
+  });
+
+  it('quando tmdbId e mediaType batem (filme 550 ou série 1399/1/1) → abre normal', async () => {
+    rotas = p => (p.url === 'https://megaembed.com/embed/550'
+      ? { status: 200, data: pagMeta({ title: 'Clube da Luta', idsTmdb: '550', varTmdb: '550', mediaType: 'movie' }) }
+      : { status: 200, data: MASTER(1280, 720) });
+    expect((await resolverMegaEmbed({ tmdbId: 550, type: 'movie' })).tipo).toBe('achou');
+
+    rotas = p => (p.url === 'https://megaembed.com/embed/1399/1/1'
+      ? { status: 200, data: pagMeta({ title: 'Game of Thrones - T1E1', idsTmdb: '1399', varTmdb: '1399', mediaType: 'tv', s: 1, e: 1 }) }
+      : { status: 200, data: MASTER(1280, 720) });
+    expect((await resolverMegaEmbed({ tmdbId: 1399, type: 'tv', season: 1, episode: 1 })).tipo).toBe('achou');
   });
 });

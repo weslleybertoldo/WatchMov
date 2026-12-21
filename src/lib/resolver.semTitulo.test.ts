@@ -192,6 +192,78 @@ describe('não tem o título (sinais por fonte)', () => {
     }
     expect(logs).toContain('WMOPT|none|reason=f7-ep-errado|host=megaembed.com');
   });
+
+  it('Fonte 7 (WebView/Windows): pediu /embed/693 (filme) mas veio Maligno (tmdb 619778) = f7-titulo-errado', async () => {
+    const logs: string[] = [];
+    const origLog = console.log;
+    console.log = (...a: unknown[]) => { logs.push(String(a[0])); };
+    vi.useFakeTimers();
+    try {
+      delete (window as Win & { __wmNoPlay?: unknown }).__wmNoPlay;
+      document.title = 'Maligno';
+      document.body.innerHTML = '<div id="player"></div><script type="module">const cfg={ids:{"tmdb":"619778"}};</script><script type="module">var tmdbId = 619778; var mediaType = "movie";</script>';
+      new Function('location', buildSemTituloScript())({ hostname: 'megaembed.com', pathname: '/embed/693', href: 'https://megaembed.com/embed/693' });
+      await vi.advanceTimersByTimeAsync(700);
+      expect((window as Win & { __wmNoPlay?: unknown }).__wmNoPlay).toBe(1);
+    } finally {
+      delete (window as Win & { __wmNoPlay?: unknown }).__wmNoPlay;
+      vi.useRealTimers();
+      console.log = origLog;
+    }
+    expect(logs).toContain('WMOPT|none|reason=f7-titulo-errado|host=megaembed.com');
+  });
+
+  it('Fonte 7 (WebView/Windows): pediu /embed/157336 (filme) mas veio série com mesmo TMDB = f7-tipo-errado', async () => {
+    const logs: string[] = [];
+    const origLog = console.log;
+    console.log = (...a: unknown[]) => { logs.push(String(a[0])); };
+    vi.useFakeTimers();
+    try {
+      delete (window as Win & { __wmNoPlay?: unknown }).__wmNoPlay;
+      document.title = 'Hometown Homicide - T1E1';
+      document.body.innerHTML = '<div id="player"></div><script type="module">const cfg={ids:{"tmdb":"157336"}}; var mediaType = "tv";</script>';
+      new Function('location', buildSemTituloScript())({ hostname: 'megaembed.com', pathname: '/embed/157336', href: 'https://megaembed.com/embed/157336' });
+      await vi.advanceTimersByTimeAsync(700);
+      expect((window as Win & { __wmNoPlay?: unknown }).__wmNoPlay).toBe(1);
+    } finally {
+      delete (window as Win & { __wmNoPlay?: unknown }).__wmNoPlay;
+      vi.useRealTimers();
+      console.log = origLog;
+    }
+    expect(logs).toContain('WMOPT|none|reason=f7-tipo-errado|host=megaembed.com');
+  });
+
+  it('Fonte 7 (WebView/Windows): filme ou série com tmdbId e mediaType corretos NÃO avisa', async () => {
+    const testar = async (pathname: string, title: string, html: string) => {
+      delete (window as Win).__wmSem;
+      const logs: string[] = [];
+      const origLog = console.log;
+      console.log = (...a: unknown[]) => { logs.push(String(a[0])); };
+      vi.useFakeTimers();
+      try {
+        document.title = title;
+        document.body.innerHTML = html;
+        new Function('location', buildSemTituloScript())({ hostname: 'megaembed.com', pathname, href: 'https://megaembed.com' + pathname });
+        await vi.advanceTimersByTimeAsync(700);
+      } finally {
+        vi.useRealTimers();
+        console.log = origLog;
+      }
+      return logs.filter(l => l.startsWith('WMOPT|none'));
+    };
+
+    expect(await testar(
+      '/embed/550',
+      'Clube da Luta',
+      '<div id="player"></div><script type="module">const cfg={ids:{"tmdb":"550"}}; var tmdbId = "550"; var mediaType = "movie";</script>',
+    )).toEqual([]);
+
+    expect(await testar(
+      '/embed/1399/1/1',
+      'Game of Thrones - T1E1 - O Inverno Está Chegando',
+      '<div id="player"></div><script type="module">const cfg={ids:{"tmdb":"1399"}}; var tmdbId = "1399"; var mediaType = "tv"; var season = 1; var episode = 1;</script>',
+    )).toEqual([]);
+  });
 });
 
 describe('pulo automático pra próxima fonte', () => {
