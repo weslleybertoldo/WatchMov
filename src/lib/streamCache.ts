@@ -72,7 +72,10 @@ export function qualityFromUrl(url: string): string {
 // (25/09/2026), e um que ficou salvo antes não pode reabrir — no celular dele o Pecadores reabria direto nele e dava
 // "Nenhum link tocou". Conta como efêmero: não entra na lista salva nem vira o último link.
 export const isAbyssChunkUrl = (u: string | undefined | null) => /\/sora\/\d+\/|storage\.googleapis\.com\/mediastorage\//i.test(u || '');
-export const isEphemeralUrl = (u: string | undefined | null) => /^https?:\/\/127\.0\.0\.1:\d+\/abyss\//i.test(u || '') || isAbyssChunkUrl(u);
+// 21/12/2026: links de pré-roll VAST capturados antes da atualização (ex.: cdn.servetraff.com na Fonte 2) não podem
+// reabrir do cache local de 12h; contam como efêmeros pra forçar nova busca do filme/episódio real.
+export const isAdStreamUrl = (u: string | undefined | null) => /(?:^|\/\/|[^a-z0-9-])(?:servetraff\.|srv224\.|agl004\.)|\/content\/stream\/agl\//i.test(u || '');
+export const isEphemeralUrl = (u: string | undefined | null) => /^https?:\/\/127\.0\.0\.1:\d+\/abyss\//i.test(u || '') || isAbyssChunkUrl(u) || isAdStreamUrl(u);
 
 // Link com PRAZO na própria URL (`expires=<unix>`): a Fonte 6/WatchPlay vence em ~10 min (medido 24/09/2026).
 // Vencido, o servidor responde 410/403 — reabrir o título ou baixar com ele "dava erro" (A Hipótese do Amor

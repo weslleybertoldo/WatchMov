@@ -8,6 +8,10 @@ test('bloqueio: aposta, anúncio e rastreador nunca são o vídeo; a janela esco
   assert.equal(r.bloqueado('https://ads.doubleclick.net/x.mp4'), true);
   assert.equal(r.bloqueado('https://s2.agl004.fun/vast/xml'), true);
   assert.equal(r.derrubar('https://s2.agl004.fun/vast/xml'), true);
+  assert.equal(r.bloqueado('https://servetraff.com/ziY2tueXqgiw'), true);
+  assert.equal(r.bloqueado('https://cdn.servetraff.com/files2204/410/1866/28289/IMG_2024.mp4'), true);
+  assert.equal(r.derrubar('https://cdn.servetraff.com/files2204/410/1866/28289/IMG_2024.mp4'), true);
+  assert.equal(r.derrubar('https://cdn77.srv224.com/ee314b03.js'), true);
   assert.equal(r.bloqueado('https://cdn.exemplo.com/v/master.m3u8'), false);
   assert.equal(r.derrubar('https://cdn.jsdelivr.net/npm/disable-devtool@1'), true);
   assert.equal(r.derrubar('https://www.googletagmanager.com/gtag/js'), true);
@@ -32,6 +36,7 @@ test('parece vídeo: playlist e arquivo sim; segmento, init e pedaço não', () 
   assert.equal(r.pareceVideo('https://cdn.x.com/hls/init-v1.mp4'), false);
   assert.equal(r.pareceVideo('https://cdn.x.com/hls/chunk_3.m4s'), false);
   assert.equal(r.pareceVideo('https://ads.doubleclick.net/x.mp4'), false);
+  assert.equal(r.pareceVideo('https://cdn.servetraff.com/files2204/410/1866/28289/IMG_2024.mp4'), false);
   assert.equal(r.pareceVideo('https://cdn.x.com/pagina.html'), false);
 });
 

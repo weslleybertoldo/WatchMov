@@ -234,7 +234,8 @@ describe('resolver oculto (regras puras)', () => {
     expect(isHopHost('blogger.com')).toBe(false);
     expect(isHopHost(null)).toBe(false);
     expect(isHopHost('embedplay.vip')).toBe(true);
-    expect(HOP_HOSTS).toHaveLength(4);
+    expect(isHopHost('embedplay.site')).toBe(true);
+    expect(HOP_HOSTS).toHaveLength(5);
   });
 
   it('toggle: ligado por padrão; desligar/ligar persiste', () => {
@@ -1227,6 +1228,64 @@ describe('Fonte 1 — novo layout playerflix.ink e embedplayer morto (22/11/2026
       vi.useRealTimers();
       w.__wmInj = prevInj;
       w.__wmOptK = prevK;
+    }
+  });
+
+  it('Fonte 2 (embedplay.site): neutraliza window.AdOverlay (document-start e fallback), ignora ad_vast_video e inclui embedplay.site em HOP_HOSTS', () => {
+    expect(HOP_HOSTS).toContain('embedplay.site');
+    const w = window as unknown as Record<string, unknown>;
+    const prevInj = w.__wmInj;
+    w.__wmInj = undefined;
+    delete w.AdOverlay;
+    let vastOpened = false;
+    let mounted = false;
+    let adVideoPlayed = false;
+    document.body.innerHTML = '<video id="ad_vast_video"></video>';
+    const adVid = document.getElementById('ad_vast_video') as HTMLVideoElement;
+    adVid.play = () => { adVideoPlayed = true; return Promise.resolve(); };
+    vi.useFakeTimers();
+    try {
+      // 1) document-start: o script do WatchMov roda ANTES da página atribuir window.AdOverlay
+      new Function(buildOptionCycleScript(CLICK_STEPS_F1).replace(/__OPT_K__/g, '1'))();
+      expect(w.AdOverlay).toBeUndefined();
+      // Página define o AdOverlay real de VAST
+      w.AdOverlay = {
+        start: () => { vastOpened = true; return { showAd: true, session: 99 }; },
+        isCurrent: () => true,
+        setReady: () => { /* seguraria até o anúncio terminar */ },
+        cancel: () => {},
+        abortCurrent: () => {},
+      };
+      const ov = w.AdOverlay as { start: () => { showAd: boolean; session: number }; isCurrent: (s: number) => boolean; setReady: (fn: () => void) => void };
+      const st = ov.start();
+      expect(st.showAd).toBe(false);
+      expect(ov.isCurrent(st.session)).toBe(true);
+      expect(vastOpened).toBe(false);
+      ov.setReady(() => { mounted = true; });
+      expect(mounted).toBe(true);
+      vi.advanceTimersByTime(700);
+      expect(adVideoPlayed).toBe(false);
+
+      // 2) fallback: AdOverlay já existia antes do script rodar
+      delete w.AdOverlay;
+      let cancelled = false;
+      w.AdOverlay = {
+        start: () => ({ showAd: true, session: 1 }),
+        isCurrent: () => true,
+        setReady: () => {},
+        cancel: () => { cancelled = true; },
+        abortCurrent: () => {},
+      };
+      w.__wmInj = undefined;
+      new Function(buildOptionCycleScript(CLICK_STEPS_F1).replace(/__OPT_K__/g, '1'))();
+      expect(cancelled).toBe(true);
+      const ov2 = w.AdOverlay as { start: () => { showAd: boolean; session: number } };
+      expect(ov2.start().showAd).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      delete w.AdOverlay;
+      w.__wmInj = prevInj;
+      document.body.innerHTML = '';
     }
   });
 });
